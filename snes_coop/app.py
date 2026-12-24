@@ -1019,39 +1019,7 @@ class SnesCoopApp:
             pady=2,
         ).pack(side=tk.RIGHT)
 
-        # Game list
-        list_frame = tk.Frame(
-            roms_card,
-            bg=BG_INPUT,
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-        )
-        list_frame.pack(fill=tk.BOTH, expand=True)
-
-        scrollbar = SleekScrollbar(
-            list_frame,
-            bg=BG_INPUT,
-            width=10,
-        )
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 2), pady=2)
-
-        self.rom_listbox = tk.Listbox(
-            list_frame,
-            font=(self.font_ui, 10),
-            bg=BG_INPUT,
-            fg=FG_TEXT,
-            selectbackground=ACCENT_PURPLE,
-            selectforeground="#ffffff",
-            activestyle="none",
-            borderwidth=0,
-            highlightthickness=0,
-            yscrollcommand=scrollbar.set,
-        )
-        self.rom_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 4), pady=6)
-        scrollbar._command = self.rom_listbox.yview
-        self.rom_listbox.bind("<Double-Button-1>", lambda _e: self.on_host_click())
-
-        # --- Sleek Search Bar directly under the game list ---
+        # --- Sleek Search Bar pinned to the bottom of Games Library (packed BEFORE list so it never clips!) ---
         search_bar = tk.Frame(
             roms_card,
             bg=BG_INPUT,
@@ -1060,7 +1028,7 @@ class SnesCoopApp:
             padx=10,
             pady=6,
         )
-        search_bar.pack(fill=tk.X, pady=(10, 0))
+        search_bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(10, 0))
 
         tk.Label(
             search_bar,
@@ -1103,6 +1071,39 @@ class SnesCoopApp:
             command=self._clear_search,
         )
         # Packed only when a search query is active
+
+        # Game list (fills remaining vertical space cleanly above the search bar)
+        list_frame = tk.Frame(
+            roms_card,
+            bg=BG_INPUT,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
+        )
+        list_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        scrollbar = SleekScrollbar(
+            list_frame,
+            bg=BG_INPUT,
+            width=10,
+        )
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 2), pady=2)
+
+        self.rom_listbox = tk.Listbox(
+            list_frame,
+            height=5,
+            font=(self.font_ui, 10),
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            selectbackground=ACCENT_PURPLE,
+            selectforeground="#ffffff",
+            activestyle="none",
+            borderwidth=0,
+            highlightthickness=0,
+            yscrollcommand=scrollbar.set,
+        )
+        self.rom_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 4), pady=6)
+        scrollbar._command = self.rom_listbox.yview
+        self.rom_listbox.bind("<Double-Button-1>", lambda _e: self.on_host_click())
 
     def _build_req_row(
         self,
