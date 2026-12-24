@@ -29,19 +29,28 @@ from .retroarch import (
 from .roms import RomEntry, find_rom_by_hash, find_rom_by_name, scan_roms
 from .tailscale import TailscaleStatus, get_tailscale_status
 
-# SNES-inspired dark palette
-BG_MAIN = "#12131f"
-BG_CARD = "#1b1d2e"
-BG_INPUT = "#25283d"
-FG_TEXT = "#f1f2f6"
-FG_MUTED = "#9aa0b8"
+# Sleek modern dark gaming palette
+BG_MAIN = "#0d0f18"
+BG_CARD = "#161926"
+BG_CARD_ALT = "#1d2133"
+BG_INPUT = "#1f2336"
+BG_HOVER = "#2a2f47"
+BORDER_SUBTLE = "#262b42"
+
+FG_TEXT = "#eef0f8"
+FG_SUBTEXT = "#b4bad0"
+FG_MUTED = "#7e85a3"
+
 ACCENT_PURPLE = "#7c5cff"
-ACCENT_PURPLE_HOVER = "#9175ff"
-ACCENT_GREEN = "#00c896"
-ACCENT_GREEN_HOVER = "#14dba8"
+ACCENT_PURPLE_HOVER = "#9278ff"
+ACCENT_GREEN = "#00d29b"
+ACCENT_GREEN_HOVER = "#1de4ae"
 ACCENT_AMBER = "#f5a623"
-ACCENT_RED = "#ff5c77"
-BORDER_SUBTLE = "#2d314a"
+ACCENT_AMBER_HOVER = "#ffbb47"
+ACCENT_RED = "#ff5470"
+ACCENT_RED_HOVER = "#ff7088"
+
+SEARCH_PLACEHOLDER = "Search games..."
 
 
 def open_folder_in_os(path: Path) -> None:
@@ -55,12 +64,26 @@ def open_folder_in_os(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+def bind_hover(btn: tk.Button, normal_bg: str, hover_bg: str) -> None:
+    """Add smooth hover feedback to flat Tk buttons."""
+    def on_enter(_e) -> None:
+        if str(btn.cget("state")) != "disabled":
+            btn.config(bg=hover_bg)
+
+    def on_leave(_e) -> None:
+        if str(btn.cget("state")) != "disabled":
+            btn.config(bg=normal_bg)
+
+    btn.bind("<Enter>", on_enter)
+    btn.bind("<Leave>", on_leave)
+
+
 class SnesCoopApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("SNES Co-op Launcher")
-        self.root.geometry("780x720")
-        self.root.minsize(680, 620)
+        self.root.title("SNES Co-op")
+        self.root.geometry("800x740")
+        self.root.minsize(700, 620)
         self.root.configure(bg=BG_MAIN)
 
         self.cfg = AppConfig.load()
@@ -68,6 +91,7 @@ class SnesCoopApp:
         self.ts_status = TailscaleStatus()
         self.ra_info = RetroArchInfo()
         self.roms: List[RomEntry] = []
+        self.filtered_roms: List[RomEntry] = []
         self.live_sessions: List[ActiveSession] = []
 
         self.beacon = HostBeacon(port=self.cfg.beacon_port)
@@ -75,6 +99,7 @@ class SnesCoopApp:
         self.is_hosting = False
         self._installing = False
         self._force_show_setup = False
+        self._search_has_placeholder = True
         self._closing = False
 
         self._configure_styles()
@@ -96,38 +121,109 @@ class SnesCoopApp:
         except Exception:
             pass
         style.configure(
-            "TCombobox",
+            "Sleek.TCombobox",
             fieldbackground=BG_INPUT,
             background=BG_INPUT,
             foreground=FG_TEXT,
             bordercolor=BORDER_SUBTLE,
-            arrowcolor=FG_TEXT,
+            lightcolor=BORDER_SUBTLE,
+            darkcolor=BORDER_SUBTLE,
+            arrowcolor=FG_SUBTEXT,
+            padding=6,
+        )
+        style.map(
+            "Sleek.TCombobox",
+            fieldbackground=[("readonly", BG_INPUT)],
+            selectbackground=[("readonly", BG_INPUT)],
+            selectforeground=[("readonly", FG_TEXT)],
+        )
+        self.root.option_add("*TCombobox*Listbox.background", BG_INPUT)
+        self.root.option_add("*TCombobox*Listbox.foreground", FG_TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT_PURPLE)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+
+    def _make_card(
+        self,
+        parent: tk.Widget,
+        bg: str = BG_CARD,
+        border: str = BORDER_SUBTLE,
+        padx: int = 16,
+        pady: int = 14,
+    ) -> tk.Frame:
+        return tk.Frame(
+            parent,
+            bg=bg,
+            highlightbackground=border,
+            highlightthickness=1,
+            padx=padx,
+            pady=pady,
         )
 
+    def _make_pill_button(
+        self,
+        parent: tk.Widget,
+        text: str,
+        command,
+        bg: str = BG_INPUT,
+        hover_bg: str = BG_HOVER,
+        fg: str = FG_SUBTEXT,
+        font_size: int = 8,
+        padx: int = 10,
+        pady: int = 4,
+    ) -> tk.Button:
+        btn = tk.Button(
+            parent,
+            text=text,
+            font=("Segoe UI", font_size, "bold"),
+            bg=bg,
+            fg=fg,
+            activebackground=hover_bg,
+            activeforeground=fg,
+            relief=tk.FLAT,
+            bd=0,
+            padx=padx,
+            pady=pady,
+            cursor="hand2",
+            command=command,
+        )
+        bind_hover(btn, bg, hover_bg)
+        return btn
+
     def _build_ui(self) -> None:
-        container = tk.Frame(self.root, bg=BG_MAIN, padx=20, pady=16)
+        container = tk.Frame(self.root, bg=BG_MAIN, padx=24, pady=18)
         container.pack(fill=tk.BOTH, expand=True)
 
         # --- Header ---
         header = tk.Frame(container, bg=BG_MAIN)
-        header.pack(fill=tk.X, pady=(0, 12))
+        header.pack(fill=tk.X, pady=(0, 14))
 
         title_col = tk.Frame(header, bg=BG_MAIN)
         title_col.pack(side=tk.LEFT)
+
+        title_row = tk.Frame(title_col, bg=BG_MAIN)
+        title_row.pack(anchor="w")
         tk.Label(
-            title_col,
-            text="SNES CO-OP",
-            font=("Segoe UI", 20, "bold"),
+            title_row,
+            text="SNES",
+            font=("Segoe UI", 21, "bold"),
+            fg=ACCENT_PURPLE,
+            bg=BG_MAIN,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            title_row,
+            text=" CO-OP",
+            font=("Segoe UI", 21, "bold"),
             fg=FG_TEXT,
             bg=BG_MAIN,
-        ).pack(anchor="w")
+        ).pack(side=tk.LEFT)
+
         tk.Label(
             title_col,
-            text=f"1-Click Tailscale Netplay  •  Detected: {self.sys_info.os_label}",
+            text=f"Tailscale Netplay  •  {self.sys_info.os_label}",
             font=("Segoe UI", 9),
             fg=FG_MUTED,
             bg=BG_MAIN,
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(1, 0))
 
         # Status pills on the right (clickable to toggle Setup Check panel)
         status_col = tk.Frame(header, bg=BG_MAIN)
@@ -136,22 +232,26 @@ class SnesCoopApp:
         self.ts_badge = tk.Label(
             status_col,
             text="● Checking Tailscale...",
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
             padx=10,
             pady=4,
             cursor="hand2",
         )
-        self.ts_badge.pack(anchor="e", pady=(0, 4))
+        self.ts_badge.pack(anchor="e", pady=(0, 5))
         self.ts_badge.bind("<Button-1>", lambda _e: self._toggle_setup_panel())
 
         self.ra_badge = tk.Label(
             status_col,
             text="● Checking RetroArch...",
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
             padx=10,
             pady=4,
             cursor="hand2",
@@ -160,54 +260,40 @@ class SnesCoopApp:
         self.ra_badge.bind("<Button-1>", lambda _e: self._toggle_setup_panel())
 
         # --- OS-Aware Setup & Requirements Card (auto-shown when anything is missing) ---
-        self.setup_card = tk.Frame(
-            container,
-            bg="#211d30",
-            highlightbackground=ACCENT_AMBER,
-            highlightthickness=1,
-            padx=14,
-            pady=10,
+        self.setup_card = self._make_card(
+            container, bg="#1b1829", border=ACCENT_AMBER, padx=16, pady=12
         )
 
-        setup_top = tk.Frame(self.setup_card, bg="#211d30")
+        setup_top = tk.Frame(self.setup_card, bg="#1b1829")
         setup_top.pack(fill=tk.X, pady=(0, 8))
 
         tk.Label(
             setup_top,
-            text=f"Setup Check ({self.sys_info.os_label})",
-            font=("Segoe UI", 10, "bold"),
+            text=f"Setup Check  •  {self.sys_info.os_label}",
+            font=("Segoe UI", 9, "bold"),
             fg=ACCENT_AMBER,
-            bg="#211d30",
+            bg="#1b1829",
         ).pack(side=tk.LEFT)
 
-        self.recheck_btn = tk.Button(
+        self.recheck_btn = self._make_pill_button(
             setup_top,
-            text="↻ Re-check",
-            font=("Segoe UI", 8, "bold"),
+            "↻ Re-check",
+            self.refresh_environment_async,
             bg=BG_INPUT,
+            hover_bg=BG_HOVER,
             fg=FG_TEXT,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-            command=self.refresh_environment_async,
         )
         self.recheck_btn.pack(side=tk.RIGHT, padx=(6, 0))
 
-        self.install_all_btn = tk.Button(
+        self.install_all_btn = self._make_pill_button(
             setup_top,
-            text="⬇ Install All Missing",
-            font=("Segoe UI", 8, "bold"),
+            "⬇ Install All Missing",
+            self.on_install_all_click,
             bg=ACCENT_AMBER,
-            fg="#1a1200",
-            relief=tk.FLAT,
-            padx=10,
-            pady=2,
-            cursor="hand2",
-            command=self.on_install_all_click,
+            hover_bg=ACCENT_AMBER_HOVER,
+            fg="#181100",
         )
 
-        # Requirement rows
         self.ra_req_label, self.ra_req_btn = self._build_req_row(
             self.setup_card, "RetroArch", self.on_install_retroarch_click
         )
@@ -223,7 +309,7 @@ class SnesCoopApp:
             text="",
             font=("Consolas", 8),
             fg=FG_MUTED,
-            bg="#211d30",
+            bg="#1b1829",
             anchor="w",
         )
         self.setup_log_label.pack(fill=tk.X, pady=(6, 0))
@@ -231,44 +317,35 @@ class SnesCoopApp:
         # --- Live Session Invite Banner (hidden until brother is hosting) ---
         self.invite_frame = tk.Frame(
             container,
-            bg="#0e3b2e",
+            bg="#0b3025",
             highlightbackground=ACCENT_GREEN,
-            highlightthickness=2,
-            padx=14,
+            highlightthickness=1,
+            padx=16,
             pady=10,
         )
         self.invite_label = tk.Label(
             self.invite_frame,
             text="",
-            font=("Segoe UI", 11, "bold"),
-            fg="#d8fff2",
-            bg="#0e3b2e",
+            font=("Segoe UI", 10, "bold"),
+            fg="#d4fff2",
+            bg="#0b3025",
         )
         self.invite_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.invite_join_btn = tk.Button(
+        self.invite_join_btn = self._make_pill_button(
             self.invite_frame,
-            text="JOIN NOW",
-            font=("Segoe UI", 10, "bold"),
+            "⚡ JOIN NOW",
+            self._join_detected_session,
             bg=ACCENT_GREEN,
-            fg="#091f18",
-            activebackground=ACCENT_GREEN_HOVER,
-            relief=tk.FLAT,
+            hover_bg=ACCENT_GREEN_HOVER,
+            fg="#061d16",
+            font_size=9,
             padx=16,
             pady=6,
-            cursor="hand2",
-            command=self._join_detected_session,
         )
         self.invite_join_btn.pack(side=tk.RIGHT)
 
-        # --- Big 1-Click Action Buttons ---
-        self.actions_card = tk.Frame(
-            container,
-            bg=BG_CARD,
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            padx=16,
-            pady=14,
-        )
+        # --- Hero 1-Click Action Bar ---
+        self.actions_card = self._make_card(container, padx=16, pady=14)
         self.actions_card.pack(fill=tk.X, pady=(0, 12))
 
         btn_row = tk.Frame(self.actions_card, bg=BG_CARD)
@@ -276,49 +353,55 @@ class SnesCoopApp:
 
         self.host_btn = tk.Button(
             btn_row,
-            text="HOST GAME",
-            font=("Segoe UI", 13, "bold"),
+            text="▶  HOST GAME",
+            font=("Segoe UI", 12, "bold"),
             bg=ACCENT_PURPLE,
             fg="#ffffff",
             activebackground=ACCENT_PURPLE_HOVER,
             activeforeground="#ffffff",
             relief=tk.FLAT,
+            bd=0,
             pady=12,
             cursor="hand2",
             command=self.on_host_click,
         )
         self.host_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        bind_hover(self.host_btn, ACCENT_PURPLE, ACCENT_PURPLE_HOVER)
 
         self.join_btn = tk.Button(
             btn_row,
-            text="JOIN BROTHER",
-            font=("Segoe UI", 13, "bold"),
+            text="⚡  JOIN BROTHER",
+            font=("Segoe UI", 12, "bold"),
             bg=ACCENT_GREEN,
-            fg="#082019",
+            fg="#061e17",
             activebackground=ACCENT_GREEN_HOVER,
-            activeforeground="#082019",
+            activeforeground="#061e17",
             relief=tk.FLAT,
+            bd=0,
             pady=12,
             cursor="hand2",
             command=self.on_join_click,
         )
-        self.join_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 8))
+        self.join_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 8))
+        bind_hover(self.join_btn, ACCENT_GREEN, ACCENT_GREEN_HOVER)
 
         self.solo_btn = tk.Button(
             btn_row,
             text="Solo",
             font=("Segoe UI", 10, "bold"),
             bg=BG_INPUT,
-            fg=FG_TEXT,
-            activebackground="#323652",
+            fg=FG_SUBTEXT,
+            activebackground=BG_HOVER,
             activeforeground=FG_TEXT,
             relief=tk.FLAT,
-            padx=14,
+            bd=0,
+            padx=18,
             pady=12,
             cursor="hand2",
             command=self.on_solo_click,
         )
         self.solo_btn.pack(side=tk.RIGHT)
+        bind_hover(self.solo_btn, BG_INPUT, BG_HOVER)
 
         self.status_line = tk.Label(
             self.actions_card,
@@ -330,15 +413,8 @@ class SnesCoopApp:
         )
         self.status_line.pack(fill=tk.X, pady=(10, 0))
 
-        # --- Middle Card: Peer + Settings ---
-        peer_card = tk.Frame(
-            container,
-            bg=BG_CARD,
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            padx=14,
-            pady=12,
-        )
+        # --- Connection & Preferences Card ---
+        peer_card = self._make_card(container, padx=16, pady=12)
         peer_card.pack(fill=tk.X, pady=(0, 12))
 
         peer_top = tk.Frame(peer_card, bg=BG_CARD)
@@ -346,24 +422,24 @@ class SnesCoopApp:
 
         tk.Label(
             peer_top,
-            text="Brother's Device (Tailscale Peer)",
-            font=("Segoe UI", 10, "bold"),
-            fg=FG_TEXT,
+            text="CONNECTION",
+            font=("Segoe UI", 8, "bold"),
+            fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side=tk.LEFT)
 
-        tk.Button(
+        refresh_peers_btn = self._make_pill_button(
             peer_top,
-            text="↻ Refresh Peers",
-            font=("Segoe UI", 8, "bold"),
+            "↻ Refresh Peers",
+            self.refresh_environment_async,
             bg=BG_INPUT,
-            fg=FG_TEXT,
-            relief=tk.FLAT,
+            hover_bg=BG_HOVER,
+            fg=FG_SUBTEXT,
+            font_size=8,
             padx=8,
             pady=2,
-            cursor="hand2",
-            command=self.refresh_environment_async,
-        ).pack(side=tk.RIGHT)
+        )
+        refresh_peers_btn.pack(side=tk.RIGHT)
 
         peer_row = tk.Frame(peer_card, bg=BG_CARD)
         peer_row.pack(fill=tk.X, pady=(8, 0))
@@ -373,31 +449,42 @@ class SnesCoopApp:
             peer_row,
             textvariable=self.peer_var,
             font=("Segoe UI", 10),
+            style="Sleek.TCombobox",
         )
-        self.peer_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+        self.peer_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 12))
         self.peer_combo.bind("<<ComboboxSelected>>", self._on_peer_changed)
         self.peer_combo.bind("<FocusOut>", self._on_peer_changed)
 
         tk.Label(
             peer_row,
-            text="Your Name:",
+            text="Name",
             font=("Segoe UI", 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side=tk.LEFT, padx=(0, 6))
 
+        nick_wrap = tk.Frame(
+            peer_row,
+            bg=BG_INPUT,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
+            padx=8,
+            pady=5,
+        )
+        nick_wrap.pack(side=tk.LEFT)
         self.nick_var = tk.StringVar(value=self.cfg.nickname)
         nick_entry = tk.Entry(
-            peer_row,
+            nick_wrap,
             textvariable=self.nick_var,
             font=("Segoe UI", 10),
             bg=BG_INPUT,
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
             relief=tk.FLAT,
-            width=14,
+            bd=0,
+            width=13,
         )
-        nick_entry.pack(side=tk.LEFT)
+        nick_entry.pack()
         nick_entry.bind("<FocusOut>", self._save_settings)
 
         opts_row = tk.Frame(peer_card, bg=BG_CARD)
@@ -409,18 +496,19 @@ class SnesCoopApp:
             text="Launch Fullscreen",
             variable=self.fullscreen_var,
             bg=BG_CARD,
-            fg=FG_MUTED,
+            fg=FG_SUBTEXT,
             selectcolor=BG_INPUT,
             activebackground=BG_CARD,
             activeforeground=FG_TEXT,
             font=("Segoe UI", 9),
+            cursor="hand2",
             command=self._save_settings,
-        ).pack(side=tk.LEFT, padx=(0, 14))
+        ).pack(side=tk.LEFT, padx=(0, 16))
 
         self.relay_var = tk.BooleanVar(value=self.cfg.use_relay_fallback)
         tk.Checkbutton(
             opts_row,
-            text="Use Relay Fallback (only if Tailscale is off)",
+            text="Relay Fallback (only if Tailscale is off)",
             variable=self.relay_var,
             bg=BG_CARD,
             fg=FG_MUTED,
@@ -428,18 +516,12 @@ class SnesCoopApp:
             activebackground=BG_CARD,
             activeforeground=FG_TEXT,
             font=("Segoe UI", 9),
+            cursor="hand2",
             command=self._save_settings,
         ).pack(side=tk.LEFT)
 
-        # --- Games List Card ---
-        roms_card = tk.Frame(
-            container,
-            bg=BG_CARD,
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            padx=14,
-            pady=12,
-        )
+        # --- Games Library Card ---
+        roms_card = self._make_card(container, padx=16, pady=12)
         roms_card.pack(fill=tk.BOTH, expand=True)
 
         roms_top = tk.Frame(roms_card, bg=BG_CARD)
@@ -447,55 +529,66 @@ class SnesCoopApp:
 
         tk.Label(
             roms_top,
-            text="SNES Games (put identical ROM files in both folders)",
-            font=("Segoe UI", 10, "bold"),
-            fg=FG_TEXT,
+            text="GAMES LIBRARY",
+            font=("Segoe UI", 8, "bold"),
+            fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side=tk.LEFT)
 
-        tk.Button(
+        self.rom_count_label = tk.Label(
             roms_top,
-            text="↻ Scan",
-            font=("Segoe UI", 8, "bold"),
-            bg=BG_INPUT,
-            fg=FG_TEXT,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-            command=self.refresh_roms,
-        ).pack(side=tk.RIGHT, padx=(6, 0))
-
-        tk.Button(
-            roms_top,
-            text="📁 Open ROMs Folder",
-            font=("Segoe UI", 8, "bold"),
-            bg=BG_INPUT,
-            fg=FG_TEXT,
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-            command=lambda: open_folder_in_os(Path(self.cfg.roms_dir)),
-        ).pack(side=tk.RIGHT, padx=(6, 0))
-
-        tk.Button(
-            roms_top,
-            text="Change Folder",
+            text="",
             font=("Segoe UI", 8),
-            bg=BG_INPUT,
             fg=FG_MUTED,
-            relief=tk.FLAT,
+            bg=BG_CARD,
+        )
+        self.rom_count_label.pack(side=tk.LEFT, padx=(8, 0))
+
+        self._make_pill_button(
+            roms_top,
+            "↻ Scan",
+            self.refresh_roms,
+            font_size=8,
             padx=8,
             pady=2,
-            cursor="hand2",
-            command=self.on_change_roms_folder,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        self._make_pill_button(
+            roms_top,
+            "📁 ROMs Folder",
+            lambda: open_folder_in_os(Path(self.cfg.roms_dir)),
+            font_size=8,
+            padx=8,
+            pady=2,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        self._make_pill_button(
+            roms_top,
+            "Change Folder",
+            self.on_change_roms_folder,
+            fg=FG_MUTED,
+            font_size=8,
+            padx=8,
+            pady=2,
         ).pack(side=tk.RIGHT)
 
-        list_frame = tk.Frame(roms_card, bg=BG_INPUT)
+        # Game list
+        list_frame = tk.Frame(
+            roms_card,
+            bg=BG_INPUT,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
+        )
         list_frame.pack(fill=tk.BOTH, expand=True)
 
-        scrollbar = tk.Scrollbar(list_frame)
+        scrollbar = tk.Scrollbar(
+            list_frame,
+            bg=BG_CARD,
+            troughcolor=BG_INPUT,
+            activebackground=ACCENT_PURPLE,
+            relief=tk.FLAT,
+            width=10,
+        )
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
         self.rom_listbox = tk.Listbox(
@@ -510,19 +603,72 @@ class SnesCoopApp:
             highlightthickness=0,
             yscrollcommand=scrollbar.set,
         )
-        self.rom_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self.rom_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8, pady=6)
         scrollbar.config(command=self.rom_listbox.yview)
         self.rom_listbox.bind("<Double-Button-1>", lambda _e: self.on_host_click())
+
+        # --- Sleek Search Bar directly under the game list ---
+        search_bar = tk.Frame(
+            roms_card,
+            bg=BG_INPUT,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
+            padx=10,
+            pady=6,
+        )
+        search_bar.pack(fill=tk.X, pady=(10, 0))
+
+        tk.Label(
+            search_bar,
+            text="🔍",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg=BG_INPUT,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        self.search_var = tk.StringVar(value=SEARCH_PLACEHOLDER)
+        self.search_entry = tk.Entry(
+            search_bar,
+            textvariable=self.search_var,
+            font=("Segoe UI", 10),
+            bg=BG_INPUT,
+            fg=FG_MUTED,
+            insertbackground=FG_TEXT,
+            relief=tk.FLAT,
+            bd=0,
+        )
+        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.search_entry.bind("<FocusIn>", self._on_search_focus_in)
+        self.search_entry.bind("<FocusOut>", self._on_search_focus_out)
+        self.search_entry.bind("<KeyRelease>", lambda _e: self._apply_rom_filter())
+        self.search_entry.bind("<Escape>", lambda _e: self._clear_search())
+        self.search_entry.bind("<Return>", lambda _e: self.on_host_click())
+
+        self.clear_search_btn = tk.Button(
+            search_bar,
+            text="✕",
+            font=("Segoe UI", 8, "bold"),
+            bg=BG_INPUT,
+            fg=FG_MUTED,
+            activebackground=BG_HOVER,
+            activeforeground=FG_TEXT,
+            relief=tk.FLAT,
+            bd=0,
+            padx=6,
+            cursor="hand2",
+            command=self._clear_search,
+        )
+        # Packed only when a search query is active
 
         # Footer tip
         tk.Label(
             container,
-            text="Tip for Secret of Mana: Once a 2nd character joins your party, Player 2 presses Start to take control!  •  Both players must have the same ROM hash [XXXXXXXX].",
+            text="Secret of Mana: Once a 2nd character joins your party, Player 2 presses Start to join  •  Match the [HASH] tag for zero desync.",
             font=("Segoe UI", 8),
             fg=FG_MUTED,
             bg=BG_MAIN,
             anchor="w",
-        ).pack(fill=tk.X, pady=(8, 0))
+        ).pack(fill=tk.X, pady=(10, 0))
 
     def _build_req_row(
         self,
@@ -530,30 +676,107 @@ class SnesCoopApp:
         name: str,
         command,
     ) -> tuple[tk.Label, tk.Button]:
-        row = tk.Frame(parent, bg="#211d30")
-        row.pack(fill=tk.X, pady=2)
+        row = tk.Frame(parent, bg="#1b1829")
+        row.pack(fill=tk.X, pady=3)
         lbl = tk.Label(
             row,
             text=f"  ○ {name}: Checking...",
             font=("Segoe UI", 9),
             fg=FG_MUTED,
-            bg="#211d30",
+            bg="#1b1829",
             anchor="w",
         )
         lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        btn = tk.Button(
+        btn = self._make_pill_button(
             row,
-            text=f"Install {name}",
-            font=("Segoe UI", 8, "bold"),
+            f"Install {name}",
+            command,
             bg=ACCENT_PURPLE,
+            hover_bg=ACCENT_PURPLE_HOVER,
             fg="#ffffff",
-            relief=tk.FLAT,
-            padx=10,
-            pady=2,
-            cursor="hand2",
-            command=command,
         )
         return lbl, btn
+
+    # --- Search Bar ---
+
+    def _get_search_query(self) -> str:
+        if self._search_has_placeholder:
+            return ""
+        return self.search_var.get().strip().lower()
+
+    def _on_search_focus_in(self, _event=None) -> None:
+        if self._search_has_placeholder:
+            self._search_has_placeholder = False
+            self.search_var.set("")
+            self.search_entry.config(fg=FG_TEXT)
+
+    def _on_search_focus_out(self, _event=None) -> None:
+        if not self.search_var.get().strip():
+            self._search_has_placeholder = True
+            self.search_var.set(SEARCH_PLACEHOLDER)
+            self.search_entry.config(fg=FG_MUTED)
+            self.clear_search_btn.pack_forget()
+
+    def _clear_search(self) -> None:
+        self._search_has_placeholder = False
+        self.search_var.set("")
+        self.search_entry.config(fg=FG_TEXT)
+        self.clear_search_btn.pack_forget()
+        self._apply_rom_filter()
+        self.search_entry.focus_set()
+
+    def _apply_rom_filter(self) -> None:
+        query = self._get_search_query()
+        if query:
+            if not self.clear_search_btn.winfo_manager():
+                self.clear_search_btn.pack(side=tk.RIGHT)
+            self.filtered_roms = [
+                r
+                for r in self.roms
+                if query in r.display_title.lower()
+                or query in r.name.lower()
+                or query in r.short_hash.lower()
+            ]
+        else:
+            if self.clear_search_btn.winfo_manager():
+                self.clear_search_btn.pack_forget()
+            self.filtered_roms = list(self.roms)
+
+        self.rom_listbox.delete(0, tk.END)
+
+        if not self.roms:
+            self.rom_count_label.config(text="(0 games)")
+            self.rom_listbox.insert(
+                tk.END,
+                "  No SNES ROMs yet — click '📁 ROMs Folder' and drop .sfc / .smc / .zip files here.",
+            )
+            return
+
+        if query:
+            self.rom_count_label.config(
+                text=f"({len(self.filtered_roms)} of {len(self.roms)} games)"
+            )
+        else:
+            unit = "game" if len(self.roms) == 1 else "games"
+            self.rom_count_label.config(text=f"({len(self.roms)} {unit})")
+
+        if not self.filtered_roms:
+            self.rom_listbox.insert(
+                tk.END,
+                f"  No games matching '{query}'.",
+            )
+            return
+
+        selected_idx = 0
+        for idx, rom in enumerate(self.filtered_roms):
+            self.rom_listbox.insert(
+                tk.END,
+                f"  {rom.display_title}    [{rom.short_hash}]",
+            )
+            if rom.name == self.cfg.last_rom:
+                selected_idx = idx
+        self.rom_listbox.selection_set(selected_idx)
+        self.rom_listbox.see(selected_idx)
 
     # --- State & Refresh ---
 
@@ -621,24 +844,7 @@ class SnesCoopApp:
 
     def refresh_roms(self) -> None:
         self.roms = scan_roms(self.cfg.roms_dir)
-        self.rom_listbox.delete(0, tk.END)
-        if not self.roms:
-            self.rom_listbox.insert(
-                tk.END,
-                "  No SNES ROMs found yet — click 'Open ROMs Folder' and drop .sfc / .smc / .zip files here.",
-            )
-            return
-
-        selected_idx = 0
-        for idx, rom in enumerate(self.roms):
-            self.rom_listbox.insert(
-                tk.END,
-                f"  {rom.display_title}    [{rom.short_hash}]",
-            )
-            if rom.name == self.cfg.last_rom:
-                selected_idx = idx
-        self.rom_listbox.selection_set(selected_idx)
-        self.rom_listbox.see(selected_idx)
+        self._apply_rom_filter()
 
     def on_change_roms_folder(self) -> None:
         chosen = filedialog.askdirectory(
@@ -666,10 +872,9 @@ class SnesCoopApp:
         ra_installed = ra.exe_path is not None or ra.is_flatpak
         core_installed = ra.core_path is not None
 
-        # Top-right badges
         if ts.running and ts.self_peer:
             self.ts_badge.config(
-                text=f"● Tailscale Online ({ts.self_peer.ip})",
+                text=f"● Tailscale  {ts.self_peer.ip}",
                 fg=ACCENT_GREEN,
             )
         elif ts.installed:
@@ -679,7 +884,7 @@ class SnesCoopApp:
             )
         else:
             self.ts_badge.config(
-                text="○ Tailscale Not Installed — Click to Install",
+                text="○ Tailscale Missing — Click to Install",
                 fg=ACCENT_RED,
             )
 
@@ -699,7 +904,6 @@ class SnesCoopApp:
                 fg=ACCENT_RED,
             )
 
-        # Setup Check rows
         missing_count = 0
 
         if ra_installed:
@@ -745,7 +949,6 @@ class SnesCoopApp:
 
         self._refresh_setup_card_visibility()
 
-        # Populate Tailscale peers dropdown
         labels = [p.label for p in ts.peers]
         self.peer_combo["values"] = labels
         if self.cfg.peer_ip:
@@ -870,7 +1073,8 @@ class SnesCoopApp:
             if self.is_hosting:
                 self.beacon.stop()
                 self.is_hosting = False
-                self.host_btn.config(text="HOST GAME", bg=ACCENT_PURPLE)
+                self.host_btn.config(text="▶  HOST GAME", bg=ACCENT_PURPLE)
+                bind_hover(self.host_btn, ACCENT_PURPLE, ACCENT_PURPLE_HOVER)
             self._set_status("Game closed. Ready for the next session!", FG_MUTED)
         self.root.after(1000, self._watch_process_loop)
 
@@ -884,11 +1088,17 @@ class SnesCoopApp:
                 "Make sure you and your brother have the exact same ROM file!",
             )
             return None
+        if not self.filtered_roms:
+            messagebox.showinfo(
+                "No Matching Games",
+                "Clear the search box or pick a game from the list.",
+            )
+            return None
         sel = self.rom_listbox.curselection()
         idx = sel[0] if sel else 0
-        if idx >= len(self.roms):
+        if idx >= len(self.filtered_roms):
             return None
-        rom = self.roms[idx]
+        rom = self.filtered_roms[idx]
         self.cfg.last_rom = rom.name
         self.cfg.save()
         return rom
@@ -941,7 +1151,8 @@ class SnesCoopApp:
                 self.ra_info, self.cfg, rom.path, mode="host"
             )
             self.is_hosting = True
-            self.host_btn.config(text="STOP HOSTING", bg=ACCENT_RED)
+            self.host_btn.config(text="■  STOP HOSTING", bg=ACCENT_RED)
+            bind_hover(self.host_btn, ACCENT_RED, ACCENT_RED_HOVER)
             ip_note = f" on {self_ip}" if self_ip else ""
             self._set_status(
                 f"Hosting {rom.display_title}{ip_note} — your brother can click JOIN BROTHER now!",
@@ -1045,7 +1256,8 @@ class SnesCoopApp:
     def _stop_active_session(self) -> None:
         self.beacon.stop()
         self.is_hosting = False
-        self.host_btn.config(text="HOST GAME", bg=ACCENT_PURPLE)
+        self.host_btn.config(text="▶  HOST GAME", bg=ACCENT_PURPLE)
+        bind_hover(self.host_btn, ACCENT_PURPLE, ACCENT_PURPLE_HOVER)
         if self.active_proc is not None and self.active_proc.poll() is None:
             try:
                 self.active_proc.terminate()
