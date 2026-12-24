@@ -96,17 +96,21 @@ class DepthButton(tk.Canvas):
         fg: str = "#ffffff",
         font=("Chakra Petch", 14, "bold"),
         height: int = 58,
+        width: Optional[int] = None,
         radius: int = 12,
         depth: int = 5,
+        disabled: bool = False,
     ) -> None:
-        super().__init__(
-            parent,
+        kwargs = dict(
             height=height,
             bg=bg_parent,
             highlightthickness=0,
             bd=0,
-            cursor="hand2",
+            cursor="arrow" if disabled else "hand2",
         )
+        if width is not None:
+            kwargs["width"] = width
+        super().__init__(parent, **kwargs)
         self._text = text
         self._command = command
         self._face = face
@@ -117,6 +121,9 @@ class DepthButton(tk.Canvas):
         self._font = font
         self._radius = radius
         self._depth = depth
+        self._disabled = disabled
+        self._fixed_width = width
+        self._fixed_height = height
         self._hovered = False
         self._pressed = False
 
@@ -134,6 +141,7 @@ class DepthButton(tk.Canvas):
         shadow: str,
         highlight: str,
         fg: str,
+        disabled: Optional[bool] = None,
     ) -> None:
         self._text = text
         self._face = face
@@ -141,9 +149,17 @@ class DepthButton(tk.Canvas):
         self._shadow = shadow
         self._highlight = highlight
         self._fg = fg
+        if disabled is not None:
+            self._disabled = disabled
+            self.config(cursor="arrow" if disabled else "hand2")
+            if disabled:
+                self._hovered = False
+                self._pressed = False
         self._draw()
 
     def _on_enter(self, _e=None) -> None:
+        if self._disabled:
+            return
         self._hovered = True
         self._draw()
 
@@ -153,10 +169,14 @@ class DepthButton(tk.Canvas):
         self._draw()
 
     def _on_press(self, _e=None) -> None:
+        if self._disabled:
+            return
         self._pressed = True
         self._draw()
 
     def _on_release(self, event=None) -> None:
+        if self._disabled:
+            return
         was_pressed = self._pressed
         self._pressed = False
         self._draw()
@@ -166,7 +186,7 @@ class DepthButton(tk.Canvas):
                 self._command()
 
     def _rounded_rect(self, x1: int, y1: int, x2: int, y2: int, r: int, **kwargs) -> None:
-        r = min(r, (x2 - x1) // 2, (y2 - y1) // 2)
+        r = min(r, max(1, (x2 - x1) // 2), max(1, (y2 - y1) // 2))
         pts = [
             x1 + r, y1,
             x2 - r, y1,
@@ -185,33 +205,46 @@ class DepthButton(tk.Canvas):
 
     def _draw(self) -> None:
         self.delete("all")
-        w = max(self.winfo_width(), 120)
-        h = max(self.winfo_height(), 48)
+        w = self._fixed_width if (self._fixed_width and self.winfo_width() <= 1) else max(self.winfo_width(), self._fixed_width or 120)
+        h = self._fixed_height if self.winfo_height() <= 1 else max(self.winfo_height(), self._fixed_height)
         d = self._depth
         r = self._radius
-        press_offset = d - 2 if self._pressed else 0
+        press_offset = max(1, d - 1) if self._pressed else 0
+
+        if self._disabled:
+            # Flat recessed disabled look
+            self._rounded_rect(1, 2, w - 1, h - 2, r, fill="#191c2b", outline="#23273b")
+            self.create_text(
+                w // 2,
+                h // 2,
+                text=self._text,
+                fill="#4a506b",
+                font=self._font,
+            )
+            return
 
         # Subtle outer drop shadow under the button
-        self._rounded_rect(2, d + 2, w - 2, h - 1, r, fill="#07080f", outline="")
+        self._rounded_rect(1, d + 1, w - 1, h - 1, r, fill="#07080f", outline="")
 
         # Solid 3D bottom bevel / lip (stationary base)
-        self._rounded_rect(2, d, w - 2, h - 3, r, fill=self._shadow, outline="")
+        self._rounded_rect(1, d, w - 1, h - 2, r, fill=self._shadow, outline="")
 
         # Raised button face (shifts down when pressed!)
         face_top = 1 + press_offset
-        face_bot = h - 3 - d + press_offset
+        face_bot = h - 2 - d + press_offset
         face_col = self._hover if self._hovered else self._face
-        self._rounded_rect(2, face_top, w - 2, face_bot, r, fill=face_col, outline="")
+        self._rounded_rect(1, face_top, w - 1, face_bot, r, fill=face_col, outline="")
 
         # Crisp top-edge specular sheen
-        self.create_line(
-            2 + r,
-            face_top + 1,
-            w - 2 - r,
-            face_top + 1,
-            fill=self._highlight,
-            width=1,
-        )
+        if w - 2 - 2 * r > 2:
+            self.create_line(
+                1 + r,
+                face_top + 1,
+                w - 1 - r,
+                face_top + 1,
+                fill=self._highlight,
+                width=1,
+            )
 
         # Button label centered on the raised face
         cy = (face_top + face_bot) // 2
@@ -689,7 +722,7 @@ class SnesCoopApp:
         nick_entry.bind("<FocusOut>", self._save_settings)
 
         opts_row = tk.Frame(peer_card, bg=BG_CARD)
-        opts_row.pack(fill=tk.X, pady=(10, 0))
+        opts_row.pack(fill=tk.X, pady=(12, 0))
 
         self.fullscreen_var = tk.BooleanVar(value=self.cfg.fullscreen)
         ToggleSwitch(
@@ -700,19 +733,59 @@ class SnesCoopApp:
             bg=BG_CARD,
             fg=FG_SUBTEXT,
             font_family=self.font_ui,
-        ).pack(side=tk.LEFT, padx=(0, 18))
+        ).pack(side=tk.LEFT, padx=(0, 20))
 
         self.multitap_var = tk.BooleanVar(value=self.cfg.multitap)
         self.multitap_toggle = ToggleSwitch(
             opts_row,
             text="Multitap (3–4P)",
             variable=self.multitap_var,
-            command=self._save_settings,
+            command=self._on_multitap_toggled,
             bg=BG_CARD,
             fg=FG_SUBTEXT,
             font_family=self.font_ui,
         )
-        self.multitap_toggle.pack(side=tk.LEFT, padx=(0, 18))
+        self.multitap_toggle.pack(side=tk.LEFT, padx=(0, 12))
+
+        # Local players tactile 3D number buttons right next to Multitap (enabled only when Multitap is ON)
+        local_wrap = tk.Frame(opts_row, bg=BG_CARD)
+        local_wrap.pack(side=tk.LEFT)
+
+        self.local_players_label = tk.Label(
+            local_wrap,
+            text="Local:",
+            font=(self.font_ui, 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        )
+        self.local_players_label.pack(side=tk.LEFT, padx=(0, 6))
+
+        initial_local = max(1, min(3, int(self.cfg.local_players or 1)))
+        if not self.cfg.multitap:
+            initial_local = 1
+        self.local_players_var = tk.IntVar(value=initial_local)
+        self._local_player_btns: dict[int, DepthButton] = {}
+        for count in (1, 2, 3):
+            b = DepthButton(
+                local_wrap,
+                text=str(count),
+                command=lambda c=count: self._set_local_players(c),
+                bg_parent=BG_CARD,
+                face=BG_INPUT,
+                hover=BG_HOVER,
+                shadow="#0f111c",
+                highlight="#3a4161",
+                fg=FG_SUBTEXT,
+                font=(self.font_display, 10, "bold"),
+                width=34,
+                height=30,
+                radius=7,
+                depth=3,
+                disabled=not self.cfg.multitap,
+            )
+            b.pack(side=tk.LEFT, padx=2)
+            self._local_player_btns[count] = b
+        self._refresh_local_player_pills()
 
         self.relay_var = tk.BooleanVar(value=self.cfg.use_relay_fallback)
         ToggleSwitch(
@@ -723,47 +796,7 @@ class SnesCoopApp:
             bg=BG_CARD,
             fg=FG_MUTED,
             font_family=self.font_ui,
-        ).pack(side=tk.LEFT)
-
-        # Local players segmented selector (1 / 2 / 3) on the right
-        local_wrap = tk.Frame(opts_row, bg=BG_CARD)
-        local_wrap.pack(side=tk.RIGHT)
-
-        tk.Label(
-            local_wrap,
-            text="Local Players",
-            font=(self.font_ui, 9),
-            fg=FG_MUTED,
-            bg=BG_CARD,
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        seg_frame = tk.Frame(
-            local_wrap,
-            bg=BG_INPUT,
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-            padx=2,
-            pady=2,
-        )
-        seg_frame.pack(side=tk.LEFT)
-
-        self.local_players_var = tk.IntVar(value=max(1, min(3, int(self.cfg.local_players or 1))))
-        self._local_player_btns: dict[int, tk.Button] = {}
-        for count in (1, 2, 3):
-            b = tk.Button(
-                seg_frame,
-                text=str(count),
-                font=(self.font_display, 9, "bold"),
-                relief=tk.FLAT,
-                bd=0,
-                padx=9,
-                pady=1,
-                cursor="hand2",
-                command=lambda c=count: self._set_local_players(c),
-            )
-            b.pack(side=tk.LEFT, padx=1)
-            self._local_player_btns[count] = b
-        self._refresh_local_player_pills()
+        ).pack(side=tk.RIGHT)
 
         # --- Games Library Card ---
         roms_card = self._make_card(container, padx=16, pady=12)
@@ -1062,22 +1095,54 @@ class SnesCoopApp:
         ):
             btn.config(state=state)
 
+    def _on_multitap_toggled(self) -> None:
+        if not self.multitap_var.get():
+            self.local_players_var.set(1)
+        self._refresh_local_player_pills()
+        self._save_settings()
+
     def _set_local_players(self, count: int) -> None:
+        if not self.multitap_var.get():
+            return
         self.local_players_var.set(count)
-        if count >= 2 and not self.multitap_var.get():
-            # Auto-enable Multitap when 2+ local players join a netplay session
-            self.multitap_var.set(True)
-            self.multitap_toggle._draw()
         self._refresh_local_player_pills()
         self._save_settings()
 
     def _refresh_local_player_pills(self) -> None:
+        enabled = bool(self.multitap_var.get())
         current = self.local_players_var.get()
+        self.local_players_label.config(fg=FG_SUBTEXT if enabled else "#4a506b")
         for count, btn in self._local_player_btns.items():
-            if count == current:
-                btn.config(bg=ACCENT_PURPLE, fg="#ffffff", activebackground=ACCENT_PURPLE_HOVER)
+            if not enabled:
+                btn.set_style(
+                    text=str(count),
+                    face=BG_INPUT,
+                    hover=BG_INPUT,
+                    shadow="#0f111c",
+                    highlight="#262b42",
+                    fg="#4a506b",
+                    disabled=True,
+                )
+            elif count == current:
+                btn.set_style(
+                    text=str(count),
+                    face=ACCENT_PURPLE,
+                    hover=ACCENT_PURPLE_HOVER,
+                    shadow="#482fb5",
+                    highlight="#ae9aff",
+                    fg="#ffffff",
+                    disabled=False,
+                )
             else:
-                btn.config(bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER)
+                btn.set_style(
+                    text=str(count),
+                    face="#252940",
+                    hover="#313754",
+                    shadow="#121424",
+                    highlight="#3d4466",
+                    fg=FG_SUBTEXT,
+                    disabled=False,
+                )
 
     def _save_settings(self, _event=None) -> None:
         self.cfg.nickname = self.nick_var.get().strip() or "Player"
