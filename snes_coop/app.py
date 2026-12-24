@@ -257,8 +257,146 @@ class DepthButton(tk.Canvas):
         )
 
 
+def _hex_to_rgb(h: str) -> tuple[int, int, int]:
+    h = h.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _blend_hex(c1: str, c2: str, t: float) -> str:
+    t = max(0.0, min(1.0, t))
+    r1, g1, b1 = _hex_to_rgb(c1)
+    r2, g2, b2 = _hex_to_rgb(c2)
+    r = int(r1 + (r2 - r1) * t + 0.5)
+    g = int(g1 + (g2 - g1) * t + 0.5)
+    b = int(b1 + (b2 - b1) * t + 0.5)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+class SleekScrollbar(tk.Canvas):
+    """Minimal dark rounded pill scrollbar that matches the dark theme (no white arrows)."""
+
+    def __init__(
+        self,
+        parent: tk.Widget,
+        command=None,
+        bg: str = BG_INPUT,
+        thumb: str = "#383f5e",
+        thumb_hover: str = "#555f8c",
+        thumb_drag: str = ACCENT_PURPLE,
+        width: int = 10,
+    ) -> None:
+        super().__init__(
+            parent,
+            width=width,
+            bg=bg,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self._command = command
+        self._bg = bg
+        self._thumb = thumb
+        self._thumb_hover = thumb_hover
+        self._thumb_drag = thumb_drag
+        self._lo = 0.0
+        self._hi = 1.0
+        self._hovered = False
+        self._dragging = False
+        self._drag_offset = 0.0
+
+        self.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_motion)
+        self.bind("<ButtonRelease-1>", self._on_release)
+
+    def set(self, lo, hi) -> None:
+        self._lo = float(lo)
+        self._hi = float(hi)
+        self._draw()
+
+    def _thumb_coords(self) -> tuple[float, float]:
+        h = max(self.winfo_height(), 20)
+        pad = 4
+        track = max(1, h - pad * 2)
+        span = max(0.0, self._hi - self._lo)
+        if span >= 0.999:
+            return 0.0, 0.0
+        thumb_h = max(26.0, track * span)
+        max_y = track - thumb_h
+        frac = self._lo / max(1e-6, 1.0 - span)
+        y1 = pad + max_y * frac
+        return y1, y1 + thumb_h
+
+    def _draw(self) -> None:
+        self.delete("all")
+        w = max(self.winfo_width(), 8)
+        y1, y2 = self._thumb_coords()
+        if y2 <= y1:
+            return
+        if self._dragging:
+            col = self._thumb_drag
+        elif self._hovered:
+            col = self._thumb_hover
+        else:
+            col = self._thumb
+        x1, x2 = 2, w - 2
+        r = max(2, (x2 - x1) / 2)
+        # Pill thumb (top cap, center bar, bottom cap)
+        self.create_oval(x1, y1, x2, y1 + r * 2, fill=col, outline="")
+        self.create_oval(x1, y2 - r * 2, x2, y2, fill=col, outline="")
+        if y2 - y1 > r * 2:
+            self.create_rectangle(x1, y1 + r, x2, y2 - r, fill=col, outline="")
+
+    def _on_enter(self, _e=None) -> None:
+        self._hovered = True
+        self._draw()
+
+    def _on_leave(self, _e=None) -> None:
+        self._hovered = False
+        self._draw()
+
+    def _on_press(self, event) -> None:
+        y1, y2 = self._thumb_coords()
+        if y2 <= y1:
+            return
+        if y1 <= event.y <= y2:
+            self._dragging = True
+            self._drag_offset = event.y - y1
+        else:
+            # Click on track jumps thumb center to click position
+            self._dragging = True
+            self._drag_offset = (y2 - y1) / 2.0
+            self._move_to(event.y)
+        self._draw()
+
+    def _on_motion(self, event) -> None:
+        if self._dragging:
+            self._move_to(event.y)
+
+    def _on_release(self, _e=None) -> None:
+        self._dragging = False
+        self._draw()
+
+    def _move_to(self, y: float) -> None:
+        if not self._command:
+            return
+        h = max(self.winfo_height(), 20)
+        pad = 4
+        track = max(1, h - pad * 2)
+        span = max(0.0, self._hi - self._lo)
+        if span >= 0.999:
+            return
+        thumb_h = max(26.0, track * span)
+        max_y = max(1.0, track - thumb_h)
+        new_y1 = max(pad, min(pad + max_y, y - self._drag_offset))
+        frac = (new_y1 - pad) / max_y
+        self._command("moveto", frac * (1.0 - span))
+
+
 class ToggleSwitch(tk.Frame):
-    """Modern pill toggle switch drawn on Canvas (replaces dated Tk Checkbutton)."""
+    """Modern animated pill toggle switch drawn on Canvas."""
 
     def __init__(
         self,
@@ -280,6 +418,8 @@ class ToggleSwitch(tk.Frame):
         self.on_color = on_color
         self.off_color = off_color
         self._hovered = False
+        self._pos = 1.0 if self.variable.get() else 0.0
+        self._anim_job: Optional[str] = None
 
         self.canvas = tk.Canvas(
             self,
@@ -321,35 +461,64 @@ class ToggleSwitch(tk.Frame):
 
     def _toggle(self, _e=None) -> None:
         self.variable.set(not self.variable.get())
-        self._draw()
+        self._animate_to(1.0 if self.variable.get() else 0.0)
         if self.command:
             self.command()
+
+    def _animate_to(self, target: float) -> None:
+        if self._anim_job is not None:
+            try:
+                self.after_cancel(self._anim_job)
+            except Exception:
+                pass
+            self._anim_job = None
+
+        start = self._pos
+        steps = 9
+        state = {"step": 0}
+
+        def tick() -> None:
+            state["step"] += 1
+            t = state["step"] / steps
+            # Smooth ease-out cubic
+            eased = 1.0 - (1.0 - t) ** 3
+            self._pos = start + (target - start) * eased
+            self._draw()
+            if state["step"] < steps:
+                self._anim_job = self.after(14, tick)
+            else:
+                self._pos = target
+                self._anim_job = None
+                self._draw()
+
+        tick()
 
     def _draw(self) -> None:
         c = self.canvas
         c.delete("all")
-        is_on = bool(self.variable.get())
+        t = self._pos
         w, h = 38, 20
         r = h // 2
-        if is_on:
-            track_fill = ACCENT_PURPLE_HOVER if self._hovered else self.on_color
-            track_outline = track_fill
-        else:
-            track_fill = "#363c59" if self._hovered else self.off_color
-            track_outline = "#464d70" if self._hovered else "#353b57"
 
-        # Rounded pill track (two end circles + center rect)
+        off_fill = "#363c59" if self._hovered else self.off_color
+        on_fill = ACCENT_PURPLE_HOVER if self._hovered else self.on_color
+        off_outline = "#464d70" if self._hovered else "#353b57"
+
+        track_fill = _blend_hex(off_fill, on_fill, t)
+        track_outline = _blend_hex(off_outline, on_fill, t)
+
+        # Rounded pill track
         c.create_oval(1, 1, h - 1, h - 1, fill=track_fill, outline=track_outline)
         c.create_oval(w - h + 1, 1, w - 1, h - 1, fill=track_fill, outline=track_outline)
         c.create_rectangle(r, 1, w - r, h - 1, fill=track_fill, outline=track_fill)
         c.create_line(r, 1, w - r, 1, fill=track_outline)
         c.create_line(r, h - 1, w - r, h - 1, fill=track_outline)
 
-        # Circular knob
+        # Smoothly gliding circular knob
         pad = 3
         knob_d = h - pad * 2
-        kx = (w - pad - knob_d) if is_on else pad
-        knob_fill = "#ffffff" if is_on else "#cfd4e8"
+        kx = pad + (w - pad * 2 - knob_d) * t
+        knob_fill = _blend_hex("#cfd4e8", "#ffffff", t)
         c.create_oval(kx, pad, kx + knob_d, pad + knob_d, fill=knob_fill, outline="")
 
 
@@ -859,15 +1028,12 @@ class SnesCoopApp:
         )
         list_frame.pack(fill=tk.BOTH, expand=True)
 
-        scrollbar = tk.Scrollbar(
+        scrollbar = SleekScrollbar(
             list_frame,
-            bg=BG_CARD,
-            troughcolor=BG_INPUT,
-            activebackground=ACCENT_PURPLE,
-            relief=tk.FLAT,
+            bg=BG_INPUT,
             width=10,
         )
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 2), pady=2)
 
         self.rom_listbox = tk.Listbox(
             list_frame,
@@ -881,8 +1047,8 @@ class SnesCoopApp:
             highlightthickness=0,
             yscrollcommand=scrollbar.set,
         )
-        self.rom_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8, pady=6)
-        scrollbar.config(command=self.rom_listbox.yview)
+        self.rom_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 4), pady=6)
+        scrollbar._command = self.rom_listbox.yview
         self.rom_listbox.bind("<Double-Button-1>", lambda _e: self.on_host_click())
 
         # --- Sleek Search Bar directly under the game list ---
@@ -937,16 +1103,6 @@ class SnesCoopApp:
             command=self._clear_search,
         )
         # Packed only when a search query is active
-
-        # Footer tip
-        tk.Label(
-            container,
-            text="Secret of Mana: Once a 2nd character joins your party, Player 2 presses Start to join  •  Match the [HASH] tag for zero desync.",
-            font=(self.font_ui, 8),
-            fg=FG_MUTED,
-            bg=BG_MAIN,
-            anchor="w",
-        ).pack(fill=tk.X, pady=(10, 0))
 
     def _build_req_row(
         self,
