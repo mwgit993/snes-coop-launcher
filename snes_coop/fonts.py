@@ -84,24 +84,17 @@ def register_bundled_fonts() -> None:
             pass
 
 
-def resolve_retro_fonts(root) -> Tuple[str, str]:
-    """Return (display_font_family, body_font_family) available in Tk."""
+def resolve_retro_fonts(root) -> Tuple[str, str, str]:
+    """Return (display_font, ui_font, list_font) available in Tk."""
     import tkinter.font as tkfont
 
     families = set(tkfont.families(root))
+    mono_fallback = "Consolas" if get_os_name() == "windows" else "Courier New"
 
-    if "Press Start 2P" in families:
-        display = "Press Start 2P"
-    elif "Pixelify Sans" in families:
-        display = "Pixelify Sans"
-    else:
-        display = "Consolas" if get_os_name() == "windows" else "Courier New"
+    display = "Press Start 2P" if "Press Start 2P" in families else (
+        "Silkscreen" if "Silkscreen" in families else mono_fallback
+    )
+    ui = "Silkscreen" if "Silkscreen" in families else mono_fallback
+    body_list = "VT323" if "VT323" in families else ui
 
-    if "Pixelify Sans" in families:
-        body = "Pixelify Sans"
-    elif "Consolas" in families:
-        body = "Consolas"
-    else:
-        body = "Courier New"
-
-    return display, body
+    return display, ui, body_list
