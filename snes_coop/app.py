@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import platform
 import subprocess
 import threading
 import time
@@ -13,15 +12,22 @@ from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
 from .beacon import ActiveSession, HostBeacon, scan_peers_for_sessions
-from .config import APP_ROOT, AppConfig, get_os_name
+from .config import AppConfig, get_os_name
+from .installer import (
+    SystemInfo,
+    detect_system,
+    install_retroarch,
+    install_snes9x_core,
+    install_tailscale,
+    open_tailscale_app,
+)
 from .retroarch import (
     RetroArchInfo,
     detect_retroarch,
-    download_snes9x_core,
     launch_retroarch,
 )
 from .roms import RomEntry, find_rom_by_hash, find_rom_by_name, scan_roms
-from .tailscale import TailscalePeer, TailscaleStatus, get_tailscale_status
+from .tailscale import TailscaleStatus, get_tailscale_status
 
 # SNES-inspired dark palette
 BG_MAIN = "#12131f"
@@ -53,11 +59,12 @@ class SnesCoopApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("SNES Co-op Launcher")
-        self.root.geometry("760x660")
-        self.root.minsize(680, 580)
+        self.root.geometry("780x720")
+        self.root.minsize(680, 620)
         self.root.configure(bg=BG_MAIN)
 
         self.cfg = AppConfig.load()
+        self.sys_info: SystemInfo = detect_system()
         self.ts_status = TailscaleStatus()
         self.ra_info = RetroArchInfo()
         self.roms: List[RomEntry] = []
@@ -66,6 +73,8 @@ class SnesCoopApp:
         self.beacon = HostBeacon(port=self.cfg.beacon_port)
         self.active_proc: Optional[subprocess.Popen] = None
         self.is_hosting = False
+        self._installing = False
+        self._force_show_setup = False
         self._closing = False
 
         self._configure_styles()
@@ -114,13 +123,13 @@ class SnesCoopApp:
         ).pack(anchor="w")
         tk.Label(
             title_col,
-            text="1-Click Tailscale Netplay  •  Windows / macOS / Linux",
+            text=f"1-Click Tailscale Netplay  •  Detected: {self.sys_info.os_label}",
             font=("Segoe UI", 9),
             fg=FG_MUTED,
             bg=BG_MAIN,
         ).pack(anchor="w")
 
-        # Status pills on the right
+        # Status pills on the right (clickable to toggle Setup Check panel)
         status_col = tk.Frame(header, bg=BG_MAIN)
         status_col.pack(side=tk.RIGHT, anchor="e")
 
@@ -132,8 +141,10 @@ class SnesCoopApp:
             bg=BG_CARD,
             padx=10,
             pady=4,
+            cursor="hand2",
         )
         self.ts_badge.pack(anchor="e", pady=(0, 4))
+        self.ts_badge.bind("<Button-1>", lambda _e: self._toggle_setup_panel())
 
         self.ra_badge = tk.Label(
             status_col,
@@ -143,8 +154,79 @@ class SnesCoopApp:
             bg=BG_CARD,
             padx=10,
             pady=4,
+            cursor="hand2",
         )
         self.ra_badge.pack(anchor="e")
+        self.ra_badge.bind("<Button-1>", lambda _e: self._toggle_setup_panel())
+
+        # --- OS-Aware Setup & Requirements Card (auto-shown when anything is missing) ---
+        self.setup_card = tk.Frame(
+            container,
+            bg="#211d30",
+            highlightbackground=ACCENT_AMBER,
+            highlightthickness=1,
+            padx=14,
+            pady=10,
+        )
+
+        setup_top = tk.Frame(self.setup_card, bg="#211d30")
+        setup_top.pack(fill=tk.X, pady=(0, 8))
+
+        tk.Label(
+            setup_top,
+            text=f"Setup Check ({self.sys_info.os_label})",
+            font=("Segoe UI", 10, "bold"),
+            fg=ACCENT_AMBER,
+            bg="#211d30",
+        ).pack(side=tk.LEFT)
+
+        self.recheck_btn = tk.Button(
+            setup_top,
+            text="↻ Re-check",
+            font=("Segoe UI", 8, "bold"),
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            relief=tk.FLAT,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self.refresh_environment_async,
+        )
+        self.recheck_btn.pack(side=tk.RIGHT, padx=(6, 0))
+
+        self.install_all_btn = tk.Button(
+            setup_top,
+            text="⬇ Install All Missing",
+            font=("Segoe UI", 8, "bold"),
+            bg=ACCENT_AMBER,
+            fg="#1a1200",
+            relief=tk.FLAT,
+            padx=10,
+            pady=2,
+            cursor="hand2",
+            command=self.on_install_all_click,
+        )
+
+        # Requirement rows
+        self.ra_req_label, self.ra_req_btn = self._build_req_row(
+            self.setup_card, "RetroArch", self.on_install_retroarch_click
+        )
+        self.core_req_label, self.core_req_btn = self._build_req_row(
+            self.setup_card, "Snes9x Core", self.on_install_core_click
+        )
+        self.ts_req_label, self.ts_req_btn = self._build_req_row(
+            self.setup_card, "Tailscale", self.on_tailscale_action_click
+        )
+
+        self.setup_log_label = tk.Label(
+            self.setup_card,
+            text="",
+            font=("Consolas", 8),
+            fg=FG_MUTED,
+            bg="#211d30",
+            anchor="w",
+        )
+        self.setup_log_label.pack(fill=tk.X, pady=(6, 0))
 
         # --- Live Session Invite Banner (hidden until brother is hosting) ---
         self.invite_frame = tk.Frame(
@@ -179,7 +261,7 @@ class SnesCoopApp:
         self.invite_join_btn.pack(side=tk.RIGHT)
 
         # --- Big 1-Click Action Buttons ---
-        actions_card = tk.Frame(
+        self.actions_card = tk.Frame(
             container,
             bg=BG_CARD,
             highlightbackground=BORDER_SUBTLE,
@@ -187,9 +269,9 @@ class SnesCoopApp:
             padx=16,
             pady=14,
         )
-        actions_card.pack(fill=tk.X, pady=(0, 12))
+        self.actions_card.pack(fill=tk.X, pady=(0, 12))
 
-        btn_row = tk.Frame(actions_card, bg=BG_CARD)
+        btn_row = tk.Frame(self.actions_card, bg=BG_CARD)
         btn_row.pack(fill=tk.X)
 
         self.host_btn = tk.Button(
@@ -239,7 +321,7 @@ class SnesCoopApp:
         self.solo_btn.pack(side=tk.RIGHT)
 
         self.status_line = tk.Label(
-            actions_card,
+            self.actions_card,
             text="Pick a game below, then click HOST GAME or JOIN BROTHER.",
             font=("Segoe UI", 9),
             fg=FG_MUTED,
@@ -248,7 +330,7 @@ class SnesCoopApp:
         )
         self.status_line.pack(fill=tk.X, pady=(10, 0))
 
-        # --- Middle Two-Column Area: Peer + Settings ---
+        # --- Middle Card: Peer + Settings ---
         peer_card = tk.Frame(
             container,
             bg=BG_CARD,
@@ -349,20 +431,6 @@ class SnesCoopApp:
             command=self._save_settings,
         ).pack(side=tk.LEFT)
 
-        self.install_core_btn = tk.Button(
-            opts_row,
-            text="⬇ Download Snes9x Core",
-            font=("Segoe UI", 8, "bold"),
-            bg=ACCENT_AMBER,
-            fg="#1a1200",
-            relief=tk.FLAT,
-            padx=8,
-            pady=2,
-            cursor="hand2",
-            command=self.on_download_core_click,
-        )
-        # Packed only if core is missing
-
         # --- Games List Card ---
         roms_card = tk.Frame(
             container,
@@ -456,10 +524,80 @@ class SnesCoopApp:
             anchor="w",
         ).pack(fill=tk.X, pady=(8, 0))
 
+    def _build_req_row(
+        self,
+        parent: tk.Frame,
+        name: str,
+        command,
+    ) -> tuple[tk.Label, tk.Button]:
+        row = tk.Frame(parent, bg="#211d30")
+        row.pack(fill=tk.X, pady=2)
+        lbl = tk.Label(
+            row,
+            text=f"  ○ {name}: Checking...",
+            font=("Segoe UI", 9),
+            fg=FG_MUTED,
+            bg="#211d30",
+            anchor="w",
+        )
+        lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        btn = tk.Button(
+            row,
+            text=f"Install {name}",
+            font=("Segoe UI", 8, "bold"),
+            bg=ACCENT_PURPLE,
+            fg="#ffffff",
+            relief=tk.FLAT,
+            padx=10,
+            pady=2,
+            cursor="hand2",
+            command=command,
+        )
+        return lbl, btn
+
     # --- State & Refresh ---
 
     def _set_status(self, text: str, color: str = FG_MUTED) -> None:
         self.status_line.config(text=text, fg=color)
+
+    def _set_setup_log(self, text: str) -> None:
+        if not self._closing:
+            self.root.after(0, lambda: self.setup_log_label.config(text=text))
+
+    def _toggle_setup_panel(self) -> None:
+        self._force_show_setup = not self._force_show_setup
+        self._refresh_setup_card_visibility()
+
+    def _refresh_setup_card_visibility(self) -> None:
+        ra_ok = self.ra_info.exe_path is not None or self.ra_info.is_flatpak
+        core_ok = self.ra_info.core_path is not None
+        ts_ok = self.ts_status.running
+        needs_attention = not (ra_ok and core_ok and ts_ok)
+
+        should_show = needs_attention or self._force_show_setup or self._installing
+        is_packed = bool(self.setup_card.winfo_manager())
+        if should_show:
+            if not is_packed:
+                target = (
+                    self.invite_frame
+                    if self.invite_frame.winfo_manager()
+                    else self.actions_card
+                )
+                self.setup_card.pack(fill=tk.X, pady=(0, 12), before=target)
+        else:
+            if is_packed:
+                self.setup_card.pack_forget()
+
+    def _set_install_buttons_state(self, enabled: bool) -> None:
+        state = tk.NORMAL if enabled else tk.DISABLED
+        for btn in (
+            self.ra_req_btn,
+            self.core_req_btn,
+            self.ts_req_btn,
+            self.install_all_btn,
+            self.recheck_btn,
+        ):
+            btn.config(state=state)
 
     def _save_settings(self, _event=None) -> None:
         self.cfg.nickname = self.nick_var.get().strip() or "Player"
@@ -516,7 +654,8 @@ class SnesCoopApp:
         def worker() -> None:
             ts = get_tailscale_status()
             ra = detect_retroarch(self.cfg)
-            self.root.after(0, lambda: self._apply_env_status(ts, ra))
+            if not self._closing:
+                self.root.after(0, lambda: self._apply_env_status(ts, ra))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -524,6 +663,10 @@ class SnesCoopApp:
         self.ts_status = ts
         self.ra_info = ra
 
+        ra_installed = ra.exe_path is not None or ra.is_flatpak
+        core_installed = ra.core_path is not None
+
+        # Top-right badges
         if ts.running and ts.self_peer:
             self.ts_badge.config(
                 text=f"● Tailscale Online ({ts.self_peer.ip})",
@@ -531,12 +674,12 @@ class SnesCoopApp:
             )
         elif ts.installed:
             self.ts_badge.config(
-                text="○ Tailscale Offline — Open Tailscale",
+                text="○ Tailscale Offline — Click to Fix",
                 fg=ACCENT_AMBER,
             )
         else:
             self.ts_badge.config(
-                text="○ Tailscale Not Installed",
+                text="○ Tailscale Not Installed — Click to Install",
                 fg=ACCENT_RED,
             )
 
@@ -545,19 +688,62 @@ class SnesCoopApp:
                 text="● RetroArch + Snes9x Ready",
                 fg=ACCENT_GREEN,
             )
-            self.install_core_btn.pack_forget()
-        elif ra.exe_path is not None or ra.is_flatpak:
+        elif ra_installed:
             self.ra_badge.config(
-                text="○ Snes9x Core Missing",
+                text="○ Snes9x Core Missing — Click to Install",
                 fg=ACCENT_AMBER,
             )
-            self.install_core_btn.pack(side=tk.RIGHT)
         else:
             self.ra_badge.config(
-                text="○ RetroArch Not Found (Run Setup)",
+                text="○ RetroArch Missing — Click to Install",
                 fg=ACCENT_RED,
             )
-            self.install_core_btn.pack_forget()
+
+        # Setup Check rows
+        missing_count = 0
+
+        if ra_installed:
+            where = "Flatpak" if ra.is_flatpak else str(ra.exe_path)
+            self.ra_req_label.config(text=f"  ✓ RetroArch: Installed ({where})", fg=ACCENT_GREEN)
+            self.ra_req_btn.pack_forget()
+        else:
+            missing_count += 1
+            self.ra_req_label.config(text="  ✗ RetroArch: Not installed", fg=ACCENT_RED)
+            self.ra_req_btn.config(text="⬇ Install RetroArch", bg=ACCENT_PURPLE, fg="#ffffff")
+            self.ra_req_btn.pack(side=tk.RIGHT)
+
+        if core_installed:
+            self.core_req_label.config(text="  ✓ Snes9x Core: Installed", fg=ACCENT_GREEN)
+            self.core_req_btn.pack_forget()
+        else:
+            missing_count += 1
+            self.core_req_label.config(text="  ✗ Snes9x Core: Not installed", fg=ACCENT_AMBER)
+            self.core_req_btn.config(text="⬇ Install Snes9x Core", bg=ACCENT_PURPLE, fg="#ffffff")
+            self.core_req_btn.pack(side=tk.RIGHT)
+
+        if ts.running and ts.self_peer:
+            self.ts_req_label.config(
+                text=f"  ✓ Tailscale: Connected ({ts.self_peer.ip})", fg=ACCENT_GREEN
+            )
+            self.ts_req_btn.pack_forget()
+        elif ts.installed:
+            self.ts_req_label.config(
+                text="  ○ Tailscale: Installed, not signed in", fg=ACCENT_AMBER
+            )
+            self.ts_req_btn.config(text="Open / Sign In", bg=ACCENT_AMBER, fg="#1a1200")
+            self.ts_req_btn.pack(side=tk.RIGHT)
+        else:
+            missing_count += 1
+            self.ts_req_label.config(text="  ✗ Tailscale: Not installed", fg=ACCENT_RED)
+            self.ts_req_btn.config(text="⬇ Install Tailscale", bg=ACCENT_PURPLE, fg="#ffffff")
+            self.ts_req_btn.pack(side=tk.RIGHT)
+
+        if missing_count >= 2:
+            self.install_all_btn.pack(side=tk.RIGHT)
+        else:
+            self.install_all_btn.pack_forget()
+
+        self._refresh_setup_card_visibility()
 
         # Populate Tailscale peers dropdown
         labels = [p.label for p in ts.peers]
@@ -572,29 +758,72 @@ class SnesCoopApp:
             self.peer_var.set(labels[0])
             self._save_settings()
 
-    def on_download_core_click(self) -> None:
-        self.install_core_btn.config(state=tk.DISABLED, text="Downloading...")
-        self._set_status("Downloading official Snes9x core from Libretro...", ACCENT_AMBER)
+    # --- 1-Click Install Handlers ---
+
+    def _run_install_task(self, title: str, fn) -> None:
+        if self._installing:
+            return
+        self._installing = True
+        self._set_install_buttons_state(False)
+        self._set_setup_log(f"{title}...")
+        self._set_status(f"{title}...", ACCENT_AMBER)
 
         def worker() -> None:
+            ok = False
             try:
-                core_path = download_snes9x_core()
-                self.cfg.core_path = str(core_path)
-                self.cfg.save()
-                self.root.after(0, lambda: self._on_core_download_done(True, str(core_path)))
+                ok = bool(fn())
             except Exception as exc:
-                self.root.after(0, lambda: self._on_core_download_done(False, str(exc)))
+                self._set_setup_log(f"Error: {exc}")
+            finally:
+                if not self._closing:
+                    self.root.after(0, lambda: self._on_install_finished(title, ok))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_core_download_done(self, ok: bool, msg: str) -> None:
-        self.install_core_btn.config(state=tk.NORMAL, text="⬇ Download Snes9x Core")
+    def _on_install_finished(self, title: str, ok: bool) -> None:
+        self._installing = False
+        self._set_install_buttons_state(True)
         if ok:
-            self._set_status("Snes9x core installed! You're ready to play.", ACCENT_GREEN)
-            self.refresh_environment_async()
+            self._set_setup_log(f"{title} — done!")
+            self._set_status(f"{title} finished!", ACCENT_GREEN)
         else:
-            self._set_status(f"Core download failed: {msg}", ACCENT_RED)
-            messagebox.showerror("Core Download Failed", msg)
+            self._set_status(f"{title} needs attention (see Setup Check).", ACCENT_AMBER)
+        self.refresh_environment_async()
+
+    def on_install_retroarch_click(self) -> None:
+        self._run_install_task(
+            "Installing RetroArch",
+            lambda: install_retroarch(self.sys_info, self._set_setup_log),
+        )
+
+    def on_install_core_click(self) -> None:
+        self._run_install_task(
+            "Installing Snes9x Core",
+            lambda: install_snes9x_core(self.cfg, self.sys_info, self._set_setup_log),
+        )
+
+    def on_tailscale_action_click(self) -> None:
+        if self.ts_status.installed:
+            open_tailscale_app(self.sys_info, self._set_setup_log)
+            self._set_status("Sign in to Tailscale, then click Re-check.", ACCENT_AMBER)
+        else:
+            self._run_install_task(
+                "Installing Tailscale",
+                lambda: install_tailscale(self.sys_info, self._set_setup_log),
+            )
+
+    def on_install_all_click(self) -> None:
+        def install_all() -> bool:
+            all_ok = True
+            if self.ra_info.exe_path is None and not self.ra_info.is_flatpak:
+                all_ok = install_retroarch(self.sys_info, self._set_setup_log) and all_ok
+            if self.ra_info.core_path is None:
+                all_ok = install_snes9x_core(self.cfg, self.sys_info, self._set_setup_log) and all_ok
+            if not self.ts_status.installed:
+                all_ok = install_tailscale(self.sys_info, self._set_setup_log) and all_ok
+            return all_ok
+
+        self._run_install_task("Installing missing components", install_all)
 
     # --- Live Session Discovery Loop ---
 
@@ -627,10 +856,10 @@ class SnesCoopApp:
             self.invite_label.config(
                 text=f"🎮  {s.host_name} is hosting {s.game_name}!  ({s.host_ip})"
             )
-            if not self.invite_frame.winfo_ismapped():
-                self.invite_frame.pack(fill=tk.X, pady=(0, 12), before=self.host_btn.master.master)
+            if not self.invite_frame.winfo_manager():
+                self.invite_frame.pack(fill=tk.X, pady=(0, 12), before=self.actions_card)
         else:
-            if self.invite_frame.winfo_ismapped():
+            if self.invite_frame.winfo_manager():
                 self.invite_frame.pack_forget()
 
     def _watch_process_loop(self) -> None:
@@ -668,21 +897,20 @@ class SnesCoopApp:
         if not self.ra_info.ready:
             self.ra_info = detect_retroarch(self.cfg)
         if not self.ra_info.ready:
+            self._force_show_setup = True
+            self._refresh_setup_card_visibility()
             if self.ra_info.exe_path is not None or self.ra_info.is_flatpak:
                 if messagebox.askyesno(
                     "Snes9x Core Needed",
-                    "RetroArch is installed, but the Snes9x core is missing.\n\nDownload it automatically now?",
+                    "RetroArch is installed, but the Snes9x core is missing.\n\nInstall it automatically now?",
                 ):
-                    self.on_download_core_click()
+                    self.on_install_core_click()
                 return False
-            messagebox.showerror(
+            if messagebox.askyesno(
                 "RetroArch Not Installed",
-                "RetroArch was not found on this machine.\n\n"
-                "Please run the setup script for your OS first:\n"
-                "• Windows: Setup_Windows.bat\n"
-                "• macOS: Setup_macOS.command\n"
-                "• Linux: ./setup_linux.sh",
-            )
+                f"RetroArch is not installed on {self.sys_info.os_label}.\n\nInstall RetroArch + Snes9x automatically now?",
+            ):
+                self.on_install_all_click()
             return False
         return True
 
@@ -751,7 +979,6 @@ class SnesCoopApp:
             return
         session = self.live_sessions[0]
 
-        # Match exact ROM by SHA256 first, then fallback to filename
         rom = find_rom_by_hash(self.roms, session.rom_sha256)
         if rom is None:
             by_name = find_rom_by_name(self.roms, session.rom_filename)

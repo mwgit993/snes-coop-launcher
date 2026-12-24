@@ -3,6 +3,7 @@
 Play **Secret of Mana** and any other SNES co-op games together across **Windows**, **macOS**, and **Linux** with 1 button — powered by **RetroArch (Snes9x)** + **Tailscale**.
 
 ## Why it works so cleanly
+- **Built-in OS Detector & 1-Click Installer**: Automatically detects Windows, macOS (Apple Silicon / Intel), or Linux (`apt`, `dnf`, `pacman`, `flatpak`), checks if RetroArch, the Snes9x core, and Tailscale are installed/signed in, and shows 1-click **Install** / **Install All Missing** buttons right inside the app!
 - **Auto-discovers your brother's device** via Tailscale (even when your Linux machine is on a totally different Wi-Fi / network!).
 - **Live Invite Banner**: When one person clicks **HOST GAME**, the other person's app automatically lights up with a green **`JOIN NOW`** banner and auto-matches the exact ROM by SHA256 hash.
 - **Zero desync config**: Automatically passes a clean netplay override config (`rewind` and `run-ahead` disabled, deterministic rollback enabled, private Tailscale-only connection).
