@@ -694,24 +694,76 @@ class SnesCoopApp:
         self.fullscreen_var = tk.BooleanVar(value=self.cfg.fullscreen)
         ToggleSwitch(
             opts_row,
-            text="Launch Fullscreen",
+            text="Fullscreen",
             variable=self.fullscreen_var,
             command=self._save_settings,
             bg=BG_CARD,
             fg=FG_SUBTEXT,
             font_family=self.font_ui,
-        ).pack(side=tk.LEFT, padx=(0, 22))
+        ).pack(side=tk.LEFT, padx=(0, 18))
+
+        self.multitap_var = tk.BooleanVar(value=self.cfg.multitap)
+        self.multitap_toggle = ToggleSwitch(
+            opts_row,
+            text="Multitap (3–4P)",
+            variable=self.multitap_var,
+            command=self._save_settings,
+            bg=BG_CARD,
+            fg=FG_SUBTEXT,
+            font_family=self.font_ui,
+        )
+        self.multitap_toggle.pack(side=tk.LEFT, padx=(0, 18))
 
         self.relay_var = tk.BooleanVar(value=self.cfg.use_relay_fallback)
         ToggleSwitch(
             opts_row,
-            text="Relay Fallback (only if Tailscale is off)",
+            text="Relay Fallback",
             variable=self.relay_var,
             command=self._save_settings,
             bg=BG_CARD,
             fg=FG_MUTED,
             font_family=self.font_ui,
         ).pack(side=tk.LEFT)
+
+        # Local players segmented selector (1 / 2 / 3) on the right
+        local_wrap = tk.Frame(opts_row, bg=BG_CARD)
+        local_wrap.pack(side=tk.RIGHT)
+
+        tk.Label(
+            local_wrap,
+            text="Local Players",
+            font=(self.font_ui, 9),
+            fg=FG_MUTED,
+            bg=BG_CARD,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        seg_frame = tk.Frame(
+            local_wrap,
+            bg=BG_INPUT,
+            highlightbackground=BORDER_SUBTLE,
+            highlightthickness=1,
+            padx=2,
+            pady=2,
+        )
+        seg_frame.pack(side=tk.LEFT)
+
+        self.local_players_var = tk.IntVar(value=max(1, min(3, int(self.cfg.local_players or 1))))
+        self._local_player_btns: dict[int, tk.Button] = {}
+        for count in (1, 2, 3):
+            b = tk.Button(
+                seg_frame,
+                text=str(count),
+                font=(self.font_display, 9, "bold"),
+                relief=tk.FLAT,
+                bd=0,
+                padx=9,
+                pady=1,
+                cursor="hand2",
+                command=lambda c=count: self._set_local_players(c),
+            )
+            b.pack(side=tk.LEFT, padx=1)
+            self._local_player_btns[count] = b
+        self._refresh_local_player_pills()
 
         # --- Games Library Card ---
         roms_card = self._make_card(container, padx=16, pady=12)
@@ -1010,10 +1062,29 @@ class SnesCoopApp:
         ):
             btn.config(state=state)
 
+    def _set_local_players(self, count: int) -> None:
+        self.local_players_var.set(count)
+        if count >= 2 and not self.multitap_var.get():
+            # Auto-enable Multitap when 2+ local players join a netplay session
+            self.multitap_var.set(True)
+            self.multitap_toggle._draw()
+        self._refresh_local_player_pills()
+        self._save_settings()
+
+    def _refresh_local_player_pills(self) -> None:
+        current = self.local_players_var.get()
+        for count, btn in self._local_player_btns.items():
+            if count == current:
+                btn.config(bg=ACCENT_PURPLE, fg="#ffffff", activebackground=ACCENT_PURPLE_HOVER)
+            else:
+                btn.config(bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER)
+
     def _save_settings(self, _event=None) -> None:
         self.cfg.nickname = self.nick_var.get().strip() or "Player"
         self.cfg.fullscreen = bool(self.fullscreen_var.get())
         self.cfg.use_relay_fallback = bool(self.relay_var.get())
+        self.cfg.multitap = bool(self.multitap_var.get())
+        self.cfg.local_players = max(1, min(3, int(self.local_players_var.get())))
         ip = self._extract_selected_peer_ip()
         if ip:
             self.cfg.peer_ip = ip
@@ -1365,6 +1436,8 @@ class SnesCoopApp:
             return
 
         self_ip = self.ts_status.self_peer.ip if self.ts_status.self_peer else ""
+        local_count = max(1, min(3, int(self.cfg.local_players or 1)))
+        use_multitap = bool(self.cfg.multitap or local_count >= 2)
         session = ActiveSession(
             host_name=self.cfg.nickname,
             host_ip=self_ip,
@@ -1373,11 +1446,18 @@ class SnesCoopApp:
             rom_sha256=rom.sha256,
             netplay_port=self.cfg.netplay_port,
             started_at=time.time(),
+            multitap=use_multitap,
+            host_local_players=local_count,
         )
         try:
             self.beacon.start(session)
             self.active_proc = launch_retroarch(
-                self.ra_info, self.cfg, rom.path, mode="host"
+                self.ra_info,
+                self.cfg,
+                rom.path,
+                mode="host",
+                host_local_players=local_count,
+                force_multitap=use_multitap,
             )
             self.is_hosting = True
             self._update_primary_button()
@@ -1442,23 +1522,39 @@ class SnesCoopApp:
                 )
                 return
 
-        self._launch_join(session.host_ip, rom, port_override=session.netplay_port)
+        self._launch_join(
+            session.host_ip,
+            rom,
+            port_override=session.netplay_port,
+            host_local_players=session.host_local_players,
+            force_multitap=session.multitap,
+        )
 
     def _launch_join(
         self,
         host_ip: str,
         rom: RomEntry,
         port_override: Optional[int] = None,
+        host_local_players: int = 1,
+        force_multitap: bool = False,
     ) -> None:
         old_port = self.cfg.netplay_port
         if port_override:
             self.cfg.netplay_port = port_override
         try:
             self.active_proc = launch_retroarch(
-                self.ra_info, self.cfg, rom.path, mode="join", host_ip=host_ip
+                self.ra_info,
+                self.cfg,
+                rom.path,
+                mode="join",
+                host_ip=host_ip,
+                host_local_players=host_local_players,
+                force_multitap=force_multitap,
             )
+            local_count = max(1, min(3, int(self.cfg.local_players or 1)))
+            p_note = f" ({local_count} local players)" if local_count > 1 else ""
             self._set_status(
-                f"Joining {host_ip} for {rom.display_title}...",
+                f"Joining {host_ip} for {rom.display_title}{p_note}...",
                 ACCENT_GREEN,
             )
         except Exception as exc:

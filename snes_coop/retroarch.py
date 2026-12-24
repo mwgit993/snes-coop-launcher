@@ -205,16 +205,43 @@ def download_snes9x_core(
     return core_path
 
 
-def write_netplay_override_config(cfg: AppConfig) -> Path:
-    """Write a safe netplay appendconfig that keeps netplay deterministic."""
+def write_netplay_override_config(
+    cfg: AppConfig,
+    mode: str = "host",
+    host_local_players: int = 1,
+    force_multitap: bool = False,
+) -> Path:
+    """Write a safe netplay appendconfig with Multitap & multi-local-player support."""
     override_path = APP_ROOT / "retroarch_netplay.cfg"
     mitm = "true" if cfg.use_relay_fallback else "false"
     fullscreen = "true" if cfg.fullscreen else "false"
     nick = (cfg.nickname or "Player").replace('"', "")
 
+    local_count = max(1, min(3, int(cfg.local_players or 1)))
+    host_count = max(1, min(3, int(host_local_players or 1)))
+    use_multitap = bool(cfg.multitap or force_multitap or local_count >= 2 or (mode == "join" and host_count + local_count > 2))
+
+    # Port 2 device: 257 = SNES Multitap (3-4P), 1 = standard SNES Joypad (2P)
+    p2_device = "257" if use_multitap else "1"
+
+    # Assign requested local player device slots (1..4)
+    # Host claims slots 1..local_count; Joiner claims next free slots after host_count
+    requested = [False, False, False, False]
+    if mode == "join":
+        start_slot = host_count  # 0-indexed (e.g. host has 1 -> joiner starts at slot 1 = P2)
+        for i in range(local_count):
+            slot = start_slot + i
+            if 0 <= slot < 4:
+                requested[slot] = True
+    else:
+        for i in range(local_count):
+            if 0 <= i < 4:
+                requested[i] = True
+
     lines = [
         f'netplay_nickname = "{nick}"',
         f'netplay_ip_port = "{cfg.netplay_port}"',
+        'netplay_max_connections = "4"',
         f'netplay_use_mitm_server = "{mitm}"',
         'netplay_public_announce = "false"',
         'netplay_nat_traversal = "false"',
@@ -230,6 +257,11 @@ def write_netplay_override_config(cfg: AppConfig) -> Path:
         'rewind_enable = "false"',
         'run_ahead_enabled = "false"',
         f'video_fullscreen = "{fullscreen}"',
+        f'input_libretro_device_p2 = "{p2_device}"',
+        f'netplay_request_device_p1 = "{"true" if requested[0] else "false"}"',
+        f'netplay_request_device_p2 = "{"true" if requested[1] else "false"}"',
+        f'netplay_request_device_p3 = "{"true" if requested[2] else "false"}"',
+        f'netplay_request_device_p4 = "{"true" if requested[3] else "false"}"',
     ]
     override_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return override_path
@@ -241,12 +273,19 @@ def build_launch_command(
     rom_path: Path,
     mode: str,
     host_ip: str = "",
+    host_local_players: int = 1,
+    force_multitap: bool = False,
 ) -> List[str]:
     """Build the RetroArch CLI command for 'host', 'join', or 'solo'."""
     if not ra.ready:
         raise RuntimeError("RetroArch or Snes9x core is not installed.")
 
-    override_cfg = write_netplay_override_config(cfg)
+    override_cfg = write_netplay_override_config(
+        cfg,
+        mode=mode,
+        host_local_players=host_local_players,
+        force_multitap=force_multitap,
+    )
 
     if ra.is_flatpak:
         cmd: List[str] = ["flatpak", "run", "org.libretro.RetroArch"]
@@ -285,7 +324,17 @@ def launch_retroarch(
     rom_path: Path,
     mode: str,
     host_ip: str = "",
+    host_local_players: int = 1,
+    force_multitap: bool = False,
 ) -> subprocess.Popen:
     """Launch RetroArch as a child process."""
-    cmd = build_launch_command(ra, cfg, rom_path, mode=mode, host_ip=host_ip)
+    cmd = build_launch_command(
+        ra,
+        cfg,
+        rom_path,
+        mode=mode,
+        host_ip=host_ip,
+        host_local_players=host_local_players,
+        force_multitap=force_multitap,
+    )
     return subprocess.Popen(cmd)

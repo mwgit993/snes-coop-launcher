@@ -21,6 +21,8 @@ class ActiveSession:
     rom_sha256: str
     netplay_port: int
     started_at: float
+    multitap: bool = False
+    host_local_players: int = 1
 
 
 class HostBeacon:
@@ -95,6 +97,8 @@ def probe_peer_session(
             rom_sha256=data.get("rom_sha256", ""),
             netplay_port=int(data.get("netplay_port", 55435)),
             started_at=float(data.get("started_at", time.time())),
+            multitap=bool(data.get("multitap", False)),
+            host_local_players=int(data.get("host_local_players", 1)),
         )
     except Exception:
         return None

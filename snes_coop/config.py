@@ -31,6 +31,8 @@ class AppConfig:
     last_rom: str = ""
     use_relay_fallback: bool = False
     fullscreen: bool = False
+    multitap: bool = False
+    local_players: int = 1
 
     def save(self, path: Path = CONFIG_FILE) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
