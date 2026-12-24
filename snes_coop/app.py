@@ -183,7 +183,7 @@ class SnesCoopApp:
         self.root.minsize(720, 640)
         self.root.configure(bg=BG_MAIN)
 
-        self.font_display, self.font_ui, self.font_list = resolve_retro_fonts(self.root)
+        self.font_display, self.font_ui, self.font_mono = resolve_retro_fonts(self.root)
 
         self.cfg = AppConfig.load()
         self.sys_info: SystemInfo = detect_system()
@@ -240,7 +240,7 @@ class SnesCoopApp:
         self.root.option_add("*TCombobox*Listbox.foreground", FG_TEXT)
         self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT_PURPLE)
         self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
-        self.root.option_add("*TCombobox*Listbox.font", (self.font_list, 14))
+        self.root.option_add("*TCombobox*Listbox.font", (self.font_ui, 10))
 
     def _make_card(
         self,
@@ -267,7 +267,7 @@ class SnesCoopApp:
         bg: str = BG_INPUT,
         hover_bg: str = BG_HOVER,
         fg: str = FG_SUBTEXT,
-        font_size: int = 8,
+        font_size: int = 9,
         padx: int = 10,
         pady: int = 4,
         use_display: bool = False,
@@ -276,7 +276,7 @@ class SnesCoopApp:
         btn = tk.Button(
             parent,
             text=text,
-            font=(family, font_size),
+            font=(family, font_size, "bold"),
             bg=bg,
             fg=fg,
             activebackground=hover_bg,
@@ -307,14 +307,14 @@ class SnesCoopApp:
         tk.Label(
             title_row,
             text="SNES",
-            font=(self.font_display, 17),
+            font=(self.font_display, 22, "bold"),
             fg=ACCENT_PURPLE,
             bg=BG_MAIN,
         ).pack(side=tk.LEFT)
         tk.Label(
             title_row,
             text=" CO-OP",
-            font=(self.font_display, 17),
+            font=(self.font_display, 22, "bold"),
             fg=FG_TEXT,
             bg=BG_MAIN,
         ).pack(side=tk.LEFT)
@@ -322,10 +322,10 @@ class SnesCoopApp:
         tk.Label(
             title_col,
             text=f"Tailscale Netplay  •  {self.sys_info.os_label}",
-            font=(self.font_ui, 8),
+            font=(self.font_ui, 9),
             fg=FG_MUTED,
             bg=BG_MAIN,
-        ).pack(anchor="w", pady=(5, 0))
+        ).pack(anchor="w", pady=(2, 0))
 
         # Status pills on the right (clickable to toggle Setup Check panel)
         status_col = tk.Frame(header, bg=BG_MAIN)
@@ -334,7 +334,7 @@ class SnesCoopApp:
         self.ts_badge = tk.Label(
             status_col,
             text="● Checking Tailscale...",
-            font=(self.font_ui, 8),
+            font=(self.font_mono, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
             highlightbackground=BORDER_SUBTLE,
@@ -349,7 +349,7 @@ class SnesCoopApp:
         self.ra_badge = tk.Label(
             status_col,
             text="● Checking RetroArch...",
-            font=(self.font_ui, 8),
+            font=(self.font_mono, 8),
             fg=FG_MUTED,
             bg=BG_CARD,
             highlightbackground=BORDER_SUBTLE,
@@ -372,7 +372,7 @@ class SnesCoopApp:
         tk.Label(
             setup_top,
             text=f"SETUP CHECK  •  {self.sys_info.os_label}",
-            font=(self.font_display, 7),
+            font=(self.font_display, 10, "bold"),
             fg=ACCENT_AMBER,
             bg="#1b1829",
         ).pack(side=tk.LEFT)
@@ -409,7 +409,7 @@ class SnesCoopApp:
         self.setup_log_label = tk.Label(
             self.setup_card,
             text="",
-            font=("Consolas", 8),
+            font=(self.font_mono, 8),
             fg=FG_MUTED,
             bg="#1b1829",
             anchor="w",
@@ -428,21 +428,21 @@ class SnesCoopApp:
         self.invite_label = tk.Label(
             self.invite_frame,
             text="",
-            font=(self.font_ui, 9),
+            font=(self.font_ui, 10, "bold"),
             fg="#d4fff2",
             bg="#0b3025",
         )
         self.invite_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.invite_join_btn = self._make_pill_button(
             self.invite_frame,
-            "JOIN NOW",
+            "⚡ JOIN NOW",
             self._join_detected_session,
             bg=ACCENT_GREEN,
             hover_bg=ACCENT_GREEN_HOVER,
             fg="#061d16",
-            font_size=8,
-            padx=14,
-            pady=7,
+            font_size=10,
+            padx=16,
+            pady=6,
             use_display=True,
         )
         self.invite_join_btn.pack(side=tk.RIGHT)
@@ -456,15 +456,15 @@ class SnesCoopApp:
 
         self.host_btn = tk.Button(
             btn_row,
-            text="▶ HOST GAME",
-            font=(self.font_display, 9),
+            text="▶  HOST GAME",
+            font=(self.font_display, 13, "bold"),
             bg=ACCENT_PURPLE,
             fg="#ffffff",
             activebackground=ACCENT_PURPLE_HOVER,
             activeforeground="#ffffff",
             relief=tk.FLAT,
             bd=0,
-            pady=14,
+            pady=12,
             cursor="hand2",
             command=self.on_host_click,
         )
@@ -473,15 +473,15 @@ class SnesCoopApp:
 
         self.join_btn = tk.Button(
             btn_row,
-            text="⚡ JOIN BROTHER",
-            font=(self.font_display, 9),
+            text="⚡  JOIN BROTHER",
+            font=(self.font_display, 13, "bold"),
             bg=ACCENT_GREEN,
             fg="#061e17",
             activebackground=ACCENT_GREEN_HOVER,
             activeforeground="#061e17",
             relief=tk.FLAT,
             bd=0,
-            pady=14,
+            pady=12,
             cursor="hand2",
             command=self.on_join_click,
         )
@@ -491,15 +491,15 @@ class SnesCoopApp:
         self.solo_btn = tk.Button(
             btn_row,
             text="SOLO",
-            font=(self.font_display, 8),
+            font=(self.font_display, 11, "bold"),
             bg=BG_INPUT,
             fg=FG_SUBTEXT,
             activebackground=BG_HOVER,
             activeforeground=FG_TEXT,
             relief=tk.FLAT,
             bd=0,
-            padx=16,
-            pady=14,
+            padx=18,
+            pady=12,
             cursor="hand2",
             command=self.on_solo_click,
         )
@@ -509,7 +509,7 @@ class SnesCoopApp:
         self.status_line = tk.Label(
             self.actions_card,
             text="Pick a game below, then click HOST GAME or JOIN BROTHER.",
-            font=(self.font_list, 13),
+            font=(self.font_ui, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
             anchor="w",
@@ -526,7 +526,7 @@ class SnesCoopApp:
         tk.Label(
             peer_top,
             text="CONNECTION",
-            font=(self.font_display, 7),
+            font=(self.font_display, 9, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side=tk.LEFT)
@@ -551,7 +551,7 @@ class SnesCoopApp:
         self.peer_combo = ttk.Combobox(
             peer_row,
             textvariable=self.peer_var,
-            font=(self.font_list, 14),
+            font=(self.font_ui, 10),
             style="Sleek.TCombobox",
         )
         self.peer_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 12))
@@ -561,7 +561,7 @@ class SnesCoopApp:
         tk.Label(
             peer_row,
             text="Name",
-            font=(self.font_ui, 8),
+            font=(self.font_ui, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side=tk.LEFT, padx=(0, 6))
@@ -572,14 +572,14 @@ class SnesCoopApp:
             highlightbackground=BORDER_SUBTLE,
             highlightthickness=1,
             padx=8,
-            pady=4,
+            pady=5,
         )
         nick_wrap.pack(side=tk.LEFT)
         self.nick_var = tk.StringVar(value=self.cfg.nickname)
         nick_entry = tk.Entry(
             nick_wrap,
             textvariable=self.nick_var,
-            font=(self.font_list, 14),
+            font=(self.font_ui, 10),
             bg=BG_INPUT,
             fg=FG_TEXT,
             insertbackground=FG_TEXT,
@@ -607,7 +607,7 @@ class SnesCoopApp:
         self.relay_var = tk.BooleanVar(value=self.cfg.use_relay_fallback)
         ToggleSwitch(
             opts_row,
-            text="Relay Fallback (if Tailscale off)",
+            text="Relay Fallback (only if Tailscale is off)",
             variable=self.relay_var,
             command=self._save_settings,
             bg=BG_CARD,
@@ -625,7 +625,7 @@ class SnesCoopApp:
         tk.Label(
             roms_top,
             text="GAMES LIBRARY",
-            font=(self.font_display, 7),
+            font=(self.font_display, 9, "bold"),
             fg=FG_MUTED,
             bg=BG_CARD,
         ).pack(side=tk.LEFT)
@@ -633,7 +633,7 @@ class SnesCoopApp:
         self.rom_count_label = tk.Label(
             roms_top,
             text="",
-            font=(self.font_ui, 8),
+            font=(self.font_ui, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
         )
@@ -688,7 +688,7 @@ class SnesCoopApp:
 
         self.rom_listbox = tk.Listbox(
             list_frame,
-            font=(self.font_list, 15),
+            font=(self.font_ui, 10),
             bg=BG_INPUT,
             fg=FG_TEXT,
             selectbackground=ACCENT_PURPLE,
@@ -709,7 +709,7 @@ class SnesCoopApp:
             highlightbackground=BORDER_SUBTLE,
             highlightthickness=1,
             padx=10,
-            pady=5,
+            pady=6,
         )
         search_bar.pack(fill=tk.X, pady=(10, 0))
 
@@ -725,7 +725,7 @@ class SnesCoopApp:
         self.search_entry = tk.Entry(
             search_bar,
             textvariable=self.search_var,
-            font=(self.font_list, 14),
+            font=(self.font_ui, 10),
             bg=BG_INPUT,
             fg=FG_MUTED,
             insertbackground=FG_TEXT,
@@ -742,7 +742,7 @@ class SnesCoopApp:
         self.clear_search_btn = tk.Button(
             search_bar,
             text="✕",
-            font=(self.font_ui, 8),
+            font=(self.font_ui, 8, "bold"),
             bg=BG_INPUT,
             fg=FG_MUTED,
             activebackground=BG_HOVER,
@@ -759,7 +759,7 @@ class SnesCoopApp:
         tk.Label(
             container,
             text="Secret of Mana: Once a 2nd character joins your party, Player 2 presses Start to join  •  Match the [HASH] tag for zero desync.",
-            font=(self.font_list, 12),
+            font=(self.font_ui, 8),
             fg=FG_MUTED,
             bg=BG_MAIN,
             anchor="w",
@@ -776,7 +776,7 @@ class SnesCoopApp:
         lbl = tk.Label(
             row,
             text=f"  ○ {name}: Checking...",
-            font=(self.font_list, 13),
+            font=(self.font_ui, 9),
             fg=FG_MUTED,
             bg="#1b1829",
             anchor="w",

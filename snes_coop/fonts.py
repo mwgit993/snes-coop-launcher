@@ -85,16 +85,19 @@ def register_bundled_fonts() -> None:
 
 
 def resolve_retro_fonts(root) -> Tuple[str, str, str]:
-    """Return (display_font, ui_font, list_font) available in Tk."""
+    """Return (display_font, ui_font, mono_font) available in Tk."""
     import tkinter.font as tkfont
 
     families = set(tkfont.families(root))
+    ui_fallback = "Segoe UI" if get_os_name() == "windows" else "Helvetica"
     mono_fallback = "Consolas" if get_os_name() == "windows" else "Courier New"
 
-    display = "Press Start 2P" if "Press Start 2P" in families else (
-        "Silkscreen" if "Silkscreen" in families else mono_fallback
+    display = "Chakra Petch" if "Chakra Petch" in families else (
+        "Space Grotesk" if "Space Grotesk" in families else ui_fallback
     )
-    ui = "Silkscreen" if "Silkscreen" in families else mono_fallback
-    body_list = "VT323" if "VT323" in families else ui
+    ui = "Space Grotesk" if "Space Grotesk" in families else (
+        "Chakra Petch" if "Chakra Petch" in families else ui_fallback
+    )
+    mono = "JetBrains Mono" if "JetBrains Mono" in families else mono_fallback
 
-    return display, ui, body_list
+    return display, ui, mono
