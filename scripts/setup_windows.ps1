@@ -67,6 +67,8 @@ $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $pythonw
 $shortcut.Arguments = "`"$AppRoot\launch.py`""
 $shortcut.WorkingDirectory = $AppRoot
+$iconPath = Join-Path $AppRoot "assets\icon.ico"
+if (Test-Path $iconPath) { $shortcut.IconLocation = "$iconPath,0" }
 $shortcut.Description = "1-Click SNES Co-op Launcher"
 $shortcut.Save()
 

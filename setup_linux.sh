@@ -65,6 +65,7 @@ Name=SNES Co-op
 Comment=1-Click SNES Netplay over Tailscale
 Exec=python3 $APP_ROOT/launch.py
 Path=$APP_ROOT
+Icon=$APP_ROOT/assets/icon.png
 Terminal=false
 Categories=Game;Emulator;
 "

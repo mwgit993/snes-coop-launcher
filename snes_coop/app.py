@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import threading
@@ -12,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
 from .beacon import ActiveSession, HostBeacon, scan_peers_for_sessions
-from .config import AppConfig, get_os_name
+from .config import APP_ROOT, AppConfig, get_os_name
 from .fonts import register_bundled_fonts, resolve_retro_fonts
 from .installer import (
     SystemInfo,
@@ -182,6 +183,7 @@ class SnesCoopApp:
         self.root.geometry("820x750")
         self.root.minsize(720, 640)
         self.root.configure(bg=BG_MAIN)
+        self._apply_window_icon()
 
         self.font_display, self.font_ui, self.font_mono = resolve_retro_fonts(self.root)
 
@@ -212,6 +214,24 @@ class SnesCoopApp:
         self.root.after(1500, self._poll_sessions_loop)
         self.root.after(1000, self._watch_process_loop)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _apply_window_icon(self) -> None:
+        """Apply custom SNES controller icon to titlebar and taskbar."""
+        assets_dir = APP_ROOT / "assets"
+        ico_path = assets_dir / "icon.ico"
+        png_path = assets_dir / "icon.png"
+
+        if get_os_name() == "windows" and ico_path.is_file():
+            try:
+                self.root.iconbitmap(default=str(ico_path))
+            except Exception:
+                pass
+        if png_path.is_file():
+            try:
+                self._icon_photo = tk.PhotoImage(file=str(png_path))
+                self.root.iconphoto(True, self._icon_photo)
+            except Exception:
+                pass
 
     def _configure_styles(self) -> None:
         style = ttk.Style()
@@ -1369,6 +1389,13 @@ class SnesCoopApp:
 
 
 def main() -> None:
+    if get_os_name() == "windows":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "snes.coop.launcher.1"
+            )
+        except Exception:
+            pass
     register_bundled_fonts()
     root = tk.Tk()
     SnesCoopApp(root)
