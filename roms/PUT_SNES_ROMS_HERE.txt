@@ -1,0 +1,6 @@
+Drop your SNES ROM files (.sfc, .smc, or .zip) in this folder!
+
+IMPORTANT FOR CO-OP NETPLAY:
+You and your brother MUST have the exact same ROM file (same version/hash)
+in your roms/ folders. The launcher shows an 8-character hash like [A1B2C3D4]
+next to each game so you can easily verify they match.

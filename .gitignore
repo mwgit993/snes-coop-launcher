@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Local user config & generated RetroArch overrides
+config.json
+retroarch_netplay.cfg
+
+# Downloaded emulator cores
+cores/
+
+# SNES ROM files (never commit copyrighted ROMs)
+roms/*.sfc
+roms/*.smc
+roms/*.zip
+roms/*.fig
+roms/*.swc
+roms/*.bs
+roms/*.srm
+roms/*.state*
+
+# OS junk
+.DS_Store
+Thumbs.db
