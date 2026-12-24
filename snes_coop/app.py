@@ -80,6 +80,150 @@ def bind_hover(btn: tk.Button, normal_bg: str, hover_bg: str) -> None:
     btn.bind("<Leave>", on_leave)
 
 
+class DepthButton(tk.Canvas):
+    """Tactile 3D rounded button with top highlight, bottom bevel depth, and physical press animation."""
+
+    def __init__(
+        self,
+        parent: tk.Widget,
+        text: str,
+        command,
+        bg_parent: str = BG_CARD,
+        face: str = ACCENT_PURPLE,
+        hover: str = ACCENT_PURPLE_HOVER,
+        shadow: str = "#4b32b8",
+        highlight: str = "#a892ff",
+        fg: str = "#ffffff",
+        font=("Chakra Petch", 14, "bold"),
+        height: int = 58,
+        radius: int = 12,
+        depth: int = 5,
+    ) -> None:
+        super().__init__(
+            parent,
+            height=height,
+            bg=bg_parent,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self._text = text
+        self._command = command
+        self._face = face
+        self._hover = hover
+        self._shadow = shadow
+        self._highlight = highlight
+        self._fg = fg
+        self._font = font
+        self._radius = radius
+        self._depth = depth
+        self._hovered = False
+        self._pressed = False
+
+        self.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
+
+    def set_style(
+        self,
+        text: str,
+        face: str,
+        hover: str,
+        shadow: str,
+        highlight: str,
+        fg: str,
+    ) -> None:
+        self._text = text
+        self._face = face
+        self._hover = hover
+        self._shadow = shadow
+        self._highlight = highlight
+        self._fg = fg
+        self._draw()
+
+    def _on_enter(self, _e=None) -> None:
+        self._hovered = True
+        self._draw()
+
+    def _on_leave(self, _e=None) -> None:
+        self._hovered = False
+        self._pressed = False
+        self._draw()
+
+    def _on_press(self, _e=None) -> None:
+        self._pressed = True
+        self._draw()
+
+    def _on_release(self, event=None) -> None:
+        was_pressed = self._pressed
+        self._pressed = False
+        self._draw()
+        if was_pressed and event is not None:
+            w, h = self.winfo_width(), self.winfo_height()
+            if 0 <= event.x <= w and 0 <= event.y <= h and self._command:
+                self._command()
+
+    def _rounded_rect(self, x1: int, y1: int, x2: int, y2: int, r: int, **kwargs) -> None:
+        r = min(r, (x2 - x1) // 2, (y2 - y1) // 2)
+        pts = [
+            x1 + r, y1,
+            x2 - r, y1,
+            x2, y1,
+            x2, y1 + r,
+            x2, y2 - r,
+            x2, y2,
+            x2 - r, y2,
+            x1 + r, y2,
+            x1, y2,
+            x1, y2 - r,
+            x1, y1 + r,
+            x1, y1,
+        ]
+        self.create_polygon(pts, smooth=True, splinesteps=24, **kwargs)
+
+    def _draw(self) -> None:
+        self.delete("all")
+        w = max(self.winfo_width(), 120)
+        h = max(self.winfo_height(), 48)
+        d = self._depth
+        r = self._radius
+        press_offset = d - 2 if self._pressed else 0
+
+        # Subtle outer drop shadow under the button
+        self._rounded_rect(2, d + 2, w - 2, h - 1, r, fill="#07080f", outline="")
+
+        # Solid 3D bottom bevel / lip (stationary base)
+        self._rounded_rect(2, d, w - 2, h - 3, r, fill=self._shadow, outline="")
+
+        # Raised button face (shifts down when pressed!)
+        face_top = 1 + press_offset
+        face_bot = h - 3 - d + press_offset
+        face_col = self._hover if self._hovered else self._face
+        self._rounded_rect(2, face_top, w - 2, face_bot, r, fill=face_col, outline="")
+
+        # Crisp top-edge specular sheen
+        self.create_line(
+            2 + r,
+            face_top + 1,
+            w - 2 - r,
+            face_top + 1,
+            fill=self._highlight,
+            width=1,
+        )
+
+        # Button label centered on the raised face
+        cy = (face_top + face_bot) // 2
+        self.create_text(
+            w // 2,
+            cy,
+            text=self._text,
+            fill=self._fg,
+            font=self._font,
+        )
+
+
 class ToggleSwitch(tk.Frame):
     """Modern pill toggle switch drawn on Canvas (replaces dated Tk Checkbutton)."""
 
@@ -439,99 +583,30 @@ class SnesCoopApp:
         )
         self.setup_log_label.pack(fill=tk.X, pady=(6, 0))
 
-        # --- Live Session Invite Banner (hidden until brother is hosting) ---
-        self.invite_frame = tk.Frame(
-            container,
-            bg="#0b3025",
-            highlightbackground=ACCENT_GREEN,
-            highlightthickness=1,
-            padx=16,
-            pady=10,
-        )
-        self.invite_label = tk.Label(
-            self.invite_frame,
-            text="",
-            font=(self.font_ui, 10, "bold"),
-            fg="#d4fff2",
-            bg="#0b3025",
-        )
-        self.invite_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.invite_join_btn = self._make_pill_button(
-            self.invite_frame,
-            "⚡ JOIN NOW",
-            self._join_detected_session,
-            bg=ACCENT_GREEN,
-            hover_bg=ACCENT_GREEN_HOVER,
-            fg="#061d16",
-            font_size=10,
-            padx=16,
-            pady=6,
-            use_display=True,
-        )
-        self.invite_join_btn.pack(side=tk.RIGHT)
-
-        # --- Hero 1-Click Action Bar ---
+        # --- Hero Single 1-Click Tactile Button ---
         self.actions_card = self._make_card(container, padx=16, pady=14)
         self.actions_card.pack(fill=tk.X, pady=(0, 12))
 
-        btn_row = tk.Frame(self.actions_card, bg=BG_CARD)
-        btn_row.pack(fill=tk.X)
-
-        self.host_btn = tk.Button(
-            btn_row,
+        self.main_btn = DepthButton(
+            self.actions_card,
             text="▶  HOST GAME",
-            font=(self.font_display, 13, "bold"),
-            bg=ACCENT_PURPLE,
+            command=self.on_primary_action_click,
+            bg_parent=BG_CARD,
+            face=ACCENT_PURPLE,
+            hover=ACCENT_PURPLE_HOVER,
+            shadow="#482fb5",
+            highlight="#ae9aff",
             fg="#ffffff",
-            activebackground=ACCENT_PURPLE_HOVER,
-            activeforeground="#ffffff",
-            relief=tk.FLAT,
-            bd=0,
-            pady=12,
-            cursor="hand2",
-            command=self.on_host_click,
+            font=(self.font_display, 14, "bold"),
+            height=58,
+            radius=12,
+            depth=5,
         )
-        self.host_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
-        bind_hover(self.host_btn, ACCENT_PURPLE, ACCENT_PURPLE_HOVER)
-
-        self.join_btn = tk.Button(
-            btn_row,
-            text="⚡  JOIN BROTHER",
-            font=(self.font_display, 13, "bold"),
-            bg=ACCENT_GREEN,
-            fg="#061e17",
-            activebackground=ACCENT_GREEN_HOVER,
-            activeforeground="#061e17",
-            relief=tk.FLAT,
-            bd=0,
-            pady=12,
-            cursor="hand2",
-            command=self.on_join_click,
-        )
-        self.join_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 8))
-        bind_hover(self.join_btn, ACCENT_GREEN, ACCENT_GREEN_HOVER)
-
-        self.solo_btn = tk.Button(
-            btn_row,
-            text="SOLO",
-            font=(self.font_display, 11, "bold"),
-            bg=BG_INPUT,
-            fg=FG_SUBTEXT,
-            activebackground=BG_HOVER,
-            activeforeground=FG_TEXT,
-            relief=tk.FLAT,
-            bd=0,
-            padx=18,
-            pady=12,
-            cursor="hand2",
-            command=self.on_solo_click,
-        )
-        self.solo_btn.pack(side=tk.RIGHT)
-        bind_hover(self.solo_btn, BG_INPUT, BG_HOVER)
+        self.main_btn.pack(fill=tk.X)
 
         self.status_line = tk.Label(
             self.actions_card,
-            text="Pick a game below, then click HOST GAME or JOIN BROTHER.",
+            text="Pick a game below and press HOST GAME — or wait for your brother to host.",
             font=(self.font_ui, 9),
             fg=FG_MUTED,
             bg=BG_CARD,
@@ -919,12 +994,7 @@ class SnesCoopApp:
         is_packed = bool(self.setup_card.winfo_manager())
         if should_show:
             if not is_packed:
-                target = (
-                    self.invite_frame
-                    if self.invite_frame.winfo_manager()
-                    else self.actions_card
-                )
-                self.setup_card.pack(fill=tk.X, pady=(0, 12), before=target)
+                self.setup_card.pack(fill=tk.X, pady=(0, 12), before=self.actions_card)
         else:
             if is_packed:
                 self.setup_card.pack_forget()
@@ -1170,18 +1240,51 @@ class SnesCoopApp:
 
         self.root.after(3000, self._poll_sessions_loop)
 
-    def _update_live_sessions(self, sessions: List[ActiveSession]) -> None:
-        self.live_sessions = sessions
-        if sessions and not self.is_hosting:
-            s = sessions[0]
-            self.invite_label.config(
-                text=f"🎮  {s.host_name} is hosting {s.game_name}!  ({s.host_ip})"
+    def _update_primary_button(self) -> None:
+        """Transform the single 1-click button based on live state (Host / Stop / Join)."""
+        if self.is_hosting:
+            self.main_btn.set_style(
+                text="■  STOP HOSTING",
+                face=ACCENT_RED,
+                hover=ACCENT_RED_HOVER,
+                shadow="#a8203a",
+                highlight="#ff8fa1",
+                fg="#ffffff",
             )
-            if not self.invite_frame.winfo_manager():
-                self.invite_frame.pack(fill=tk.X, pady=(0, 12), before=self.actions_card)
+        elif self.live_sessions:
+            s = self.live_sessions[0]
+            game_short = s.game_name if len(s.game_name) <= 28 else s.game_name[:25] + "..."
+            self.main_btn.set_style(
+                text=f"⚡  JOIN {s.host_name.upper()}  •  {game_short}",
+                face=ACCENT_GREEN,
+                hover=ACCENT_GREEN_HOVER,
+                shadow="#008762",
+                highlight="#69ffcf",
+                fg="#051c15",
+            )
+            self._set_status(
+                f"🎮 {s.host_name} is hosting {s.game_name} ({s.host_ip}) — press to join!",
+                ACCENT_GREEN,
+            )
         else:
-            if self.invite_frame.winfo_manager():
-                self.invite_frame.pack_forget()
+            self.main_btn.set_style(
+                text="▶  HOST GAME",
+                face=ACCENT_PURPLE,
+                hover=ACCENT_PURPLE_HOVER,
+                shadow="#482fb5",
+                highlight="#ae9aff",
+                fg="#ffffff",
+            )
+
+    def _update_live_sessions(self, sessions: List[ActiveSession]) -> None:
+        had_session = bool(self.live_sessions)
+        self.live_sessions = sessions
+        self._update_primary_button()
+        if had_session and not sessions and not self.is_hosting:
+            self._set_status(
+                "Pick a game below and press HOST GAME — or wait for your brother to host.",
+                FG_MUTED,
+            )
 
     def _watch_process_loop(self) -> None:
         if self._closing:
@@ -1191,8 +1294,7 @@ class SnesCoopApp:
             if self.is_hosting:
                 self.beacon.stop()
                 self.is_hosting = False
-                self.host_btn.config(text="▶  HOST GAME", bg=ACCENT_PURPLE)
-                bind_hover(self.host_btn, ACCENT_PURPLE, ACCENT_PURPLE_HOVER)
+                self._update_primary_button()
             self._set_status("Game closed. Ready for the next session!", FG_MUTED)
         self.root.after(1000, self._watch_process_loop)
 
@@ -1242,6 +1344,15 @@ class SnesCoopApp:
             return False
         return True
 
+    def on_primary_action_click(self) -> None:
+        """Single smart 1-click action: Stop Hosting -> Join Detected Host -> Host Game."""
+        if self.is_hosting:
+            self._stop_active_session()
+        elif self.live_sessions:
+            self._join_detected_session()
+        else:
+            self.on_host_click()
+
     def on_host_click(self) -> None:
         self._save_settings()
         if self.is_hosting:
@@ -1269,11 +1380,10 @@ class SnesCoopApp:
                 self.ra_info, self.cfg, rom.path, mode="host"
             )
             self.is_hosting = True
-            self.host_btn.config(text="■  STOP HOSTING", bg=ACCENT_RED)
-            bind_hover(self.host_btn, ACCENT_RED, ACCENT_RED_HOVER)
+            self._update_primary_button()
             ip_note = f" on {self_ip}" if self_ip else ""
             self._set_status(
-                f"Hosting {rom.display_title}{ip_note} — your brother can click JOIN BROTHER now!",
+                f"Hosting {rom.display_title}{ip_note} — your brother's button just turned into JOIN!",
                 ACCENT_GREEN,
             )
         except Exception as exc:
@@ -1374,8 +1484,7 @@ class SnesCoopApp:
     def _stop_active_session(self) -> None:
         self.beacon.stop()
         self.is_hosting = False
-        self.host_btn.config(text="▶  HOST GAME", bg=ACCENT_PURPLE)
-        bind_hover(self.host_btn, ACCENT_PURPLE, ACCENT_PURPLE_HOVER)
+        self._update_primary_button()
         if self.active_proc is not None and self.active_proc.poll() is None:
             try:
                 self.active_proc.terminate()
