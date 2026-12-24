@@ -222,8 +222,11 @@ class SnesCoopApp:
         png_path = assets_dir / "icon.png"
 
         if get_os_name() == "windows" and ico_path.is_file():
+            # Use native multi-res .ico on Windows (don't overwrite with iconphoto,
+            # which downscales a single PNG fuzzily for the taskbar/titlebar)
             try:
                 self.root.iconbitmap(default=str(ico_path))
+                return
             except Exception:
                 pass
         if png_path.is_file():
