@@ -78,6 +78,101 @@ def bind_hover(btn: tk.Button, normal_bg: str, hover_bg: str) -> None:
     btn.bind("<Leave>", on_leave)
 
 
+class ToggleSwitch(tk.Frame):
+    """Modern pill toggle switch drawn on Canvas (replaces dated Tk Checkbutton)."""
+
+    def __init__(
+        self,
+        parent: tk.Widget,
+        text: str,
+        variable: tk.BooleanVar,
+        command=None,
+        bg: str = BG_CARD,
+        fg: str = FG_SUBTEXT,
+        on_color: str = ACCENT_PURPLE,
+        off_color: str = "#2b3048",
+    ) -> None:
+        super().__init__(parent, bg=bg, cursor="hand2")
+        self.variable = variable
+        self.command = command
+        self.bg = bg
+        self.fg = fg
+        self.on_color = on_color
+        self.off_color = off_color
+        self._hovered = False
+
+        self.canvas = tk.Canvas(
+            self,
+            width=38,
+            height=20,
+            bg=bg,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self.canvas.pack(side=tk.LEFT, padx=(0, 8))
+
+        self.label = tk.Label(
+            self,
+            text=text,
+            font=("Segoe UI", 9),
+            fg=fg,
+            bg=bg,
+            cursor="hand2",
+        )
+        self.label.pack(side=tk.LEFT)
+
+        for widget in (self, self.canvas, self.label):
+            widget.bind("<Button-1>", self._toggle)
+            widget.bind("<Enter>", self._on_enter)
+            widget.bind("<Leave>", self._on_leave)
+
+        self._draw()
+
+    def _on_enter(self, _e=None) -> None:
+        self._hovered = True
+        self.label.config(fg=FG_TEXT)
+        self._draw()
+
+    def _on_leave(self, _e=None) -> None:
+        self._hovered = False
+        self.label.config(fg=self.fg)
+        self._draw()
+
+    def _toggle(self, _e=None) -> None:
+        self.variable.set(not self.variable.get())
+        self._draw()
+        if self.command:
+            self.command()
+
+    def _draw(self) -> None:
+        c = self.canvas
+        c.delete("all")
+        is_on = bool(self.variable.get())
+        w, h = 38, 20
+        r = h // 2
+        if is_on:
+            track_fill = ACCENT_PURPLE_HOVER if self._hovered else self.on_color
+            track_outline = track_fill
+        else:
+            track_fill = "#363c59" if self._hovered else self.off_color
+            track_outline = "#464d70" if self._hovered else "#353b57"
+
+        # Rounded pill track (two end circles + center rect)
+        c.create_oval(1, 1, h - 1, h - 1, fill=track_fill, outline=track_outline)
+        c.create_oval(w - h + 1, 1, w - 1, h - 1, fill=track_fill, outline=track_outline)
+        c.create_rectangle(r, 1, w - r, h - 1, fill=track_fill, outline=track_fill)
+        c.create_line(r, 1, w - r, 1, fill=track_outline)
+        c.create_line(r, h - 1, w - r, h - 1, fill=track_outline)
+
+        # Circular knob
+        pad = 3
+        knob_d = h - pad * 2
+        kx = (w - pad - knob_d) if is_on else pad
+        knob_fill = "#ffffff" if is_on else "#cfd4e8"
+        c.create_oval(kx, pad, kx + knob_d, pad + knob_d, fill=knob_fill, outline="")
+
+
 class SnesCoopApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -488,36 +583,26 @@ class SnesCoopApp:
         nick_entry.bind("<FocusOut>", self._save_settings)
 
         opts_row = tk.Frame(peer_card, bg=BG_CARD)
-        opts_row.pack(fill=tk.X, pady=(8, 0))
+        opts_row.pack(fill=tk.X, pady=(10, 0))
 
         self.fullscreen_var = tk.BooleanVar(value=self.cfg.fullscreen)
-        tk.Checkbutton(
+        ToggleSwitch(
             opts_row,
             text="Launch Fullscreen",
             variable=self.fullscreen_var,
+            command=self._save_settings,
             bg=BG_CARD,
             fg=FG_SUBTEXT,
-            selectcolor=BG_INPUT,
-            activebackground=BG_CARD,
-            activeforeground=FG_TEXT,
-            font=("Segoe UI", 9),
-            cursor="hand2",
-            command=self._save_settings,
-        ).pack(side=tk.LEFT, padx=(0, 16))
+        ).pack(side=tk.LEFT, padx=(0, 22))
 
         self.relay_var = tk.BooleanVar(value=self.cfg.use_relay_fallback)
-        tk.Checkbutton(
+        ToggleSwitch(
             opts_row,
             text="Relay Fallback (only if Tailscale is off)",
             variable=self.relay_var,
+            command=self._save_settings,
             bg=BG_CARD,
             fg=FG_MUTED,
-            selectcolor=BG_INPUT,
-            activebackground=BG_CARD,
-            activeforeground=FG_TEXT,
-            font=("Segoe UI", 9),
-            cursor="hand2",
-            command=self._save_settings,
         ).pack(side=tk.LEFT)
 
         # --- Games Library Card ---
